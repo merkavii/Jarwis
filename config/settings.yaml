@@ -1,0 +1,64 @@
+app:
+  name: JARVIS
+  version: 0.1.0
+  environment: development
+  default_language: fa # supported: fa, en
+  supported_languages:
+    - fa
+    - en
+
+logging:
+  level: INFO
+  json_format: false
+  log_dir: logs
+
+ai:
+  active_provider: gemini
+  gemini:
+    model: gemini-2.5-flash
+    live_model: gemini-2.5-flash-native-audio-preview-12-2025
+    temperature: 0.7
+    max_history_turns: 20
+  ollama:
+    host: http://127.0.0.1:11434
+    model: qwen2.5:3b
+    embed_model: bge-m3:latest
+
+voice:
+  enabled: false
+  pipeline_backend: pipecat
+  stt_backend: faster-whisper
+  tts_backend: piper
+  sample_rate: 16000
+  channels: 1
+  vad_enabled: true
+  barge_in_enabled: true
+  wake_word: jarvis
+
+vision:
+  enabled: false
+  camera_index: 0
+  max_fps: 5
+
+automation:
+  windows:
+    enabled: false
+    backend: windows-mcp
+    require_confirmation_for_high_risk: true
+  browser:
+    enabled: false
+    backend: browser-use
+    require_confirmation_for_sensitive_actions: true
+    prompt_injection_guard: true
+
+memory:
+  enabled: false
+  backend: mem0
+  short_term_max_messages: 30
+  redact_sensitive_data: true
+
+gui:
+  theme: dark-hud
+  rtl_for_persian: true
+  window_width: 1280
+  window_height: 820

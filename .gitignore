@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.Python
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Environments & Secrets
+.env
+.env.local
+*.key
+*.enc
+data/secrets/
+
+# Local runtime state & logs
+logs/
+data/
+*.db
+*.sqlite3
+
+# IDE
+.vscode/
+.idea/

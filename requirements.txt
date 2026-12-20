@@ -1,0 +1,40 @@
+# ==============================================================================
+# JARVIS Python Dependencies
+# Policy: Do NOT auto-install. Inspect reports/PENDING_DOWNLOADS.md before installing.
+# ==============================================================================
+
+# --- Core (Already Installed on Host) ---
+typer>=0.25.1
+rich>=14.3.2
+pydantic>=2.12.4
+pydantic-settings>=2.14.2
+python-dotenv>=1.2.1
+PyYAML>=6.0.3
+structlog>=26.1.0
+httpx>=0.28.1
+websockets>=15.0.1
+cryptography>=48.0.1
+psutil>=7.2.2
+pywin32>=311; sys_platform == "win32"
+google-generativeai>=0.8.5
+ollama>=0.6.2
+sounddevice>=0.5.5
+opencv-python>=4.13.0
+mediapipe>=0.10.35
+Pillow>=13.0.0
+faiss-cpu>=1.14.3
+SQLAlchemy>=2.0.44
+pytest>=9.1.1
+
+# --- Pending User Approval (NOT Installed Yet) ---
+# Uncomment or install individually only after explicit approval:
+# PySide6>=6.8.0
+# google-genai>=1.0.0
+# pipecat-ai>=0.0.60
+# windows-mcp
+# mcp>=1.0.0
+# browser-use
+# playwright
+# mem0ai
+# faster-whisper>=1.1.0
+# piper-tts>=1.2.0
