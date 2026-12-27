@@ -16,14 +16,14 @@ All external downloads and installations are strictly gated behind explicit user
 |---|---|---|
 | Core & Events | Python 3.12, Pydantic v2, `structlog`, `EventBus` | Implemented |
 | CLI | `typer` + `rich` | Implemented |
-| Desktop GUI | `PySide6` (Dark HUD, RTL/LTR) | Code Ready / `PySide6` Pending Install |
-| AI Brain | Gemini (`google-generativeai` / `google-genai` Live) | Text & Live Skeleton Ready (API key & `google-genai` pending) |
+| Desktop GUI | `PySide6` (Dark HUD, RTL/LTR) | Base HUD Implemented (`PySide6 6.12.1` installed) |
+| AI Brain | Gemini (`google-generativeai` / `google-genai` Live) | Text & Live SDK Ready (`google-genai 3.12.0` installed; API key pending) |
 | Local AI | `Ollama` (`qwen2.5:3b`, `bge-m3:latest`) | Adapter Ready & Local Models Detected |
-| Voice | `Pipecat`, `faster-whisper`, `Piper` | Interfaces Ready / Packages Pending Install |
-| Vision | `OpenCV`, `MediaPipe`, Multimodal Vision | Contracts Ready |
-| Windows Automation | `Windows-MCP` + `PermissionGuard` | Contracts & Guard Ready / Package Pending Install |
-| Browser Automation | `Browser-Use` + Prompt-Injection Guard | Contracts & Guard Ready / Package Pending Install |
-| Long-Term Memory | `Mem0` + PII Redaction | Contracts & Filter Ready / Package Pending Install |
+| Voice | `Pipecat`, `faster-whisper`, `Piper` | Packages Installed (`pipecat-ai`, `faster-whisper`, `piper-tts`) / Model Weights Pending |
+| Vision | `OpenCV`, `MediaPipe`, Multimodal Vision | Contracts Ready (`opencv-python`, `mediapipe` installed) |
+| Windows Automation | `Windows-MCP` + `PermissionGuard` | Contracts, Guard & Package Installed (`windows-mcp 0.8.5`, `mcp 2.3.0`) |
+| Browser Automation | `Browser-Use` + Prompt-Injection Guard | Package & Chromium Installed on `G:\JARVIS_Storage\ms-playwright` |
+| Long-Term Memory | `Mem0` + PII Redaction | Contracts, Filter & Package Installed (`mem0ai 2.2.1`) |
 
 ### Quick Commands
 

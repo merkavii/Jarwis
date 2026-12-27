@@ -12,11 +12,22 @@ logging:
   json_format: false
   log_dir: logs
 
+storage:
+  cache_dir: G:\JARVIS_Storage\cache
+  models_dir: G:\JARVIS_Storage\models
+  pip_cache_dir: G:\JARVIS_Storage\cache\pip
+  uv_cache_dir: G:\JARVIS_Storage\cache\uv
+  hf_home: G:\JARVIS_Storage\cache\huggingface
+  torch_home: G:\JARVIS_Storage\cache\torch
+  playwright_browsers_dir: G:\JARVIS_Storage\ms-playwright
+
 ai:
   active_provider: gemini
   gemini:
-    model: gemini-2.5-flash
-    live_model: gemini-2.5-flash-native-audio-preview-12-2025
+    model: gemini-3.5-flash-lite
+    live_model: gemini-3.8-live
+    tts_model: gemini-3.8-flash-lite-tts
+    tts_voice: Charon
     temperature: 0.7
     max_history_turns: 20
   ollama:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -17,6 +17,11 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+from app.gui.orb_widget import JarvisOrbWidget, OrbState
+from app.voice.gemini_stt import SUPPORTED_GEMINI_VOICES, MicrophoneRecorder
+from app.voice.gemini_tts import play_audio_bytes, stop_audio_playback
+from app.voice.interfaces import SpeechLanguage
 
 if TYPE_CHECKING:
     from app.main_app import JarvisApplication
@@ -39,38 +44,114 @@ class _ChatWorker(QThread):
             self.failed_reply.emit(str(exc))
 
 
+class _VoiceWorker(QThread):
+    playback_started = Signal()
+    playback_finished = Signal()
+    playback_failed = Signal(str)
+
+    def __init__(self, jarvis: JarvisApplication, text: str, *, voice_name: str | None = None) -> None:
+        super().__init__()
+        self._jarvis = jarvis
+        self._text = text
+        self._voice_name = voice_name
+        self._cancelled = False
+
+    def cancel(self) -> None:
+        self._cancelled = True
+        stop_audio_playback()
+
+    def run(self) -> None:
+        try:
+            audio_bytes, mime_type = asyncio.run(
+                self._jarvis.tts_provider.synthesize_raw(self._text, voice_name=self._voice_name)
+            )
+            if self._cancelled:
+                self.playback_finished.emit()
+                return
+            self.playback_started.emit()
+            play_audio_bytes(audio_bytes, mime_type)
+            self.playback_finished.emit()
+        except Exception as exc:  # noqa: BLE001
+            if not self._cancelled:
+                self.playback_failed.emit(str(exc))
+            else:
+                self.playback_finished.emit()
+
+
+class _STTWorker(QThread):
+    finished_text = Signal(str)
+    failed_stt = Signal(str)
+
+    def __init__(self, jarvis: JarvisApplication, wav_bytes: bytes, language: str) -> None:
+        super().__init__()
+        self._jarvis = jarvis
+        self._wav_bytes = wav_bytes
+        self._language = language
+
+    def run(self) -> None:
+        try:
+            lang_enum = (
+                SpeechLanguage.PERSIAN
+                if self._language == "fa"
+                else SpeechLanguage.ENGLISH
+                if self._language == "en"
+                else SpeechLanguage.AUTO
+            )
+            text = asyncio.run(self._jarvis.stt_provider.transcribe_wav(self._wav_bytes, language=lang_enum))
+            self.finished_text.emit(text)
+        except Exception as exc:  # noqa: BLE001
+            self.failed_stt.emit(str(exc))
+
+
 DARK_HUD_STYLESHEET = """
 QMainWindow {
-    background-color: #0b101b;
+    background-color: #090b10;
     color: #e2e8f0;
 }
 QWidget#panel {
-    background-color: #121a2b;
-    border: 1px solid #1e293b;
-    border-radius: 10px;
+    background-color: #111520;
+    border: 1px solid #2a241d;
+    border-radius: 12px;
 }
 QLabel#title {
-    color: #38bdf8;
+    color: #ffbf48;
     font-size: 18px;
     font-weight: 700;
+    letter-spacing: 1px;
+}
+QLabel#orb_state {
+    color: #ffbf48;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 10px;
+    background-color: #1d1914;
+    border: 1px solid #4a3518;
+    border-radius: 10px;
 }
 QTextEdit, QLineEdit, QComboBox {
-    background-color: #0f172a;
+    background-color: #0c1018;
     color: #f8fafc;
-    border: 1px solid #334155;
+    border: 1px solid #2d3340;
     border-radius: 8px;
     padding: 8px;
 }
+QLineEdit:focus, QComboBox:focus {
+    border: 1px solid #ffbf48;
+}
 QPushButton {
-    background-color: #0284c7;
+    background-color: #be4a1d;
     color: #ffffff;
     border: none;
     border-radius: 8px;
-    padding: 8px 16px;
+    padding: 8px 18px;
     font-weight: 600;
 }
 QPushButton:hover {
-    background-color: #0ea5e9;
+    background-color: #d95d26;
+}
+QPushButton:disabled {
+    background-color: #473228;
+    color: #9ca3af;
 }
 """
 
@@ -82,6 +163,15 @@ class JarvisMainWindow(QMainWindow):
         super().__init__()
         self._jarvis = jarvis
         self._worker: _ChatWorker | None = None
+        self._voice_worker: _VoiceWorker | None = None
+        self._stt_worker: _STTWorker | None = None
+        self._recorder = MicrophoneRecorder(
+            sample_rate=jarvis.settings.voice.sample_rate,
+            channels=jarvis.settings.voice.channels,
+        )
+        self._voice_enabled = jarvis.tts_provider.is_configured()
+        self._selected_voice = jarvis.settings.ai.gemini.tts_voice
+        self._current_language = jarvis.settings.app.default_language
 
         self.setWindowTitle(f"{jarvis.settings.app.name} — Desktop Assistant")
         self.resize(jarvis.settings.gui.window_width, jarvis.settings.gui.window_height)
@@ -104,6 +194,24 @@ class JarvisMainWindow(QMainWindow):
         header.addWidget(self.title_label)
         header.addStretch()
 
+        self.voice_toggle = QPushButton()
+        self.voice_toggle.setCheckable(True)
+        self.voice_toggle.setChecked(self._voice_enabled)
+        self.voice_toggle.toggled.connect(self._on_voice_toggled)
+        header.addWidget(self.voice_toggle)
+
+        self.voice_combo = QComboBox()
+        self.voice_combo.addItems(list(SUPPORTED_GEMINI_VOICES))
+        if self._selected_voice in SUPPORTED_GEMINI_VOICES:
+            self.voice_combo.setCurrentText(self._selected_voice)
+        self.voice_combo.currentTextChanged.connect(self._on_voice_name_changed)
+        header.addWidget(self.voice_combo)
+
+        self.stop_voice_button = QPushButton()
+        self.stop_voice_button.setVisible(False)
+        self.stop_voice_button.clicked.connect(self._stop_voice)
+        header.addWidget(self.stop_voice_button)
+
         self.provider_combo = QComboBox()
         self.provider_combo.addItems(list(self._jarvis.ai_router.list_providers().keys()))
         self.provider_combo.setCurrentText(self._jarvis.ai_router.active_provider_name)
@@ -123,12 +231,25 @@ class JarvisMainWindow(QMainWindow):
 
         status_panel = QWidget()
         status_panel.setObjectName("panel")
-        status_panel.setFixedWidth(300)
+        status_panel.setFixedWidth(310)
         status_layout = QVBoxLayout(status_panel)
+        status_layout.setContentsMargins(14, 14, 14, 14)
+        status_layout.setSpacing(10)
+
+        self.orb_widget = JarvisOrbWidget(status_panel, background_hex="#111520")
+        self.orb_widget.setFixedHeight(210)
+        status_layout.addWidget(self.orb_widget)
+
+        self.orb_state_label = QLabel()
+        self.orb_state_label.setObjectName("orb_state")
+        self.orb_state_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        status_layout.addWidget(self.orb_state_label)
+
         self.status_box = QTextEdit()
         self.status_box.setReadOnly(True)
-        status_layout.addWidget(QLabel("System & Module Status"))
-        status_layout.addWidget(self.status_box)
+        self.status_header_label = QLabel("System & Module Status")
+        status_layout.addWidget(self.status_header_label)
+        status_layout.addWidget(self.status_box, stretch=1)
         body.addWidget(status_panel)
 
         chat_panel = QWidget()
@@ -139,10 +260,14 @@ class JarvisMainWindow(QMainWindow):
         chat_layout.addWidget(self.chat_history)
 
         input_row = QHBoxLayout()
+        self.mic_button = QPushButton()
+        self.mic_button.setCheckable(True)
+        self.mic_button.clicked.connect(self._on_mic_clicked)
         self.prompt_input = QLineEdit()
         self.prompt_input.returnPressed.connect(self._on_send_clicked)
         self.send_button = QPushButton("Send")
         self.send_button.clicked.connect(self._on_send_clicked)
+        input_row.addWidget(self.mic_button)
         input_row.addWidget(self.prompt_input)
         input_row.addWidget(self.send_button)
         chat_layout.addLayout(input_row)
@@ -152,15 +277,32 @@ class JarvisMainWindow(QMainWindow):
         self.setCentralWidget(root)
 
     def _apply_language_direction(self, language: str) -> None:
+        self._current_language = language
         is_rtl = language == "fa" and self._jarvis.settings.gui.rtl_for_persian
         direction = Qt.LayoutDirection.RightToLeft if is_rtl else Qt.LayoutDirection.LeftToRight
         self.setLayoutDirection(direction)
         if language == "fa":
             self.prompt_input.setPlaceholderText("پیام خود را برای JARVIS بنویسید...")
             self.send_button.setText("ارسال")
+            self.status_header_label.setText("وضعیت سیستم و ماژول‌ها")
+            self.voice_toggle.setText("🔊 صدا: روشن" if self._voice_enabled else "🔇 صدا: خاموش")
+            self.stop_voice_button.setText("⏹ توقف")
+            self.mic_button.setText("⏹ ارسال صدا" if self._recorder.is_recording else "🎤 صحبت")
         else:
             self.prompt_input.setPlaceholderText("Type a message for JARVIS...")
             self.send_button.setText("Send")
+            self.status_header_label.setText("System & Module Status")
+            self.voice_toggle.setText("🔊 Voice: ON" if self._voice_enabled else "🔇 Voice: OFF")
+            self.stop_voice_button.setText("⏹ Stop")
+            self.mic_button.setText("⏹ Send Audio" if self._recorder.is_recording else "🎤 Mic")
+        self._update_orb_state_label()
+
+    def _set_orb_state(self, state: OrbState) -> None:
+        self.orb_widget.set_state(state)
+        self._update_orb_state_label()
+
+    def _update_orb_state_label(self) -> None:
+        self.orb_state_label.setText(self.orb_widget.state_label(self._current_language))
 
     def _refresh_status(self) -> None:
         report = self._jarvis.inspect_environment()
@@ -173,10 +315,11 @@ class JarvisMainWindow(QMainWindow):
             gpu_line,
             ollama_line,
             gemini_line,
-            f"Voice (Pipecat): {'Ready' if self._jarvis.voice_pipeline.is_backend_available() else 'Pending Install'}",
-            f"Windows-MCP: {'Ready' if self._jarvis.windows_automation.is_backend_available() else 'Pending Install'}",
-            f"Browser-Use: {'Ready' if self._jarvis.browser_automation.is_backend_available() else 'Pending Install'}",
-            f"Memory (Mem0): {'Ready' if self._jarvis.memory.is_backend_available() else 'Pending Install'}",
+            f"Gemini Live: {'Ready' if self._jarvis.gemini_live_provider.is_ready()[0] else 'Pending Key'}",
+            f"Voice (Pipecat): {'Installed' if self._jarvis.voice_pipeline.is_backend_available() else 'Pending'}",
+            f"Windows-MCP: {'Installed' if self._jarvis.windows_automation.is_backend_available() else 'Pending'}",
+            f"Browser-Use: {'Installed' if self._jarvis.browser_automation.is_backend_available() else 'Pending'}",
+            f"Memory (Mem0): {'Installed' if self._jarvis.memory.is_backend_available() else 'Pending'}",
         ]
         self.status_box.setPlainText("\n".join(lines))
 
@@ -184,22 +327,124 @@ class JarvisMainWindow(QMainWindow):
         if name:
             self._jarvis.ai_router.set_active_provider(name)
 
-    def _on_send_clicked(self) -> None:
-        text = self.prompt_input.text().strip()
-        if not text:
+    def _on_voice_name_changed(self, voice_name: str) -> None:
+        if voice_name:
+            self._selected_voice = voice_name
+
+    def _on_mic_clicked(self) -> None:
+        if not self._recorder.is_recording:
+            if not self._jarvis.stt_provider.is_configured():
+                self.mic_button.setChecked(False)
+                self.chat_history.append("[Voice Error] Gemini API key is missing for microphone transcription.\n")
+                return
+            self._stop_voice()  # Barge-in: stop speaking when user starts talking
+            try:
+                self._recorder.start()
+            except Exception as exc:  # noqa: BLE001
+                self.mic_button.setChecked(False)
+                self.chat_history.append(f"[Mic Error] {exc}\n")
+                return
+            self.mic_button.setChecked(True)
+            self._set_orb_state(OrbState.LISTENING)
+            self._apply_language_direction(self._current_language)
             return
-        self.prompt_input.clear()
+
+        wav_bytes = self._recorder.stop()
+        self.mic_button.setChecked(False)
+        self.mic_button.setEnabled(False)
+        self.send_button.setEnabled(False)
+        self._apply_language_direction(self._current_language)
+
+        if not wav_bytes:
+            self.mic_button.setEnabled(True)
+            self.send_button.setEnabled(True)
+            self._set_orb_state(OrbState.IDLE)
+            return
+
+        self._set_orb_state(OrbState.THINKING)
+        self._stt_worker = _STTWorker(self._jarvis, wav_bytes, self._current_language)
+        self._stt_worker.finished_text.connect(self._on_stt_ok)
+        self._stt_worker.failed_stt.connect(self._on_stt_err)
+        self._stt_worker.start()
+
+    def _on_stt_ok(self, text: str) -> None:
+        self.mic_button.setEnabled(True)
+        cleaned = text.strip()
+        if not cleaned:
+            self.send_button.setEnabled(True)
+            self._set_orb_state(OrbState.IDLE)
+            return
+        self._submit_prompt(cleaned)
+
+    def _on_stt_err(self, error_msg: str) -> None:
+        self.mic_button.setEnabled(True)
+        self.send_button.setEnabled(True)
+        self.chat_history.append(f"[STT Error] {error_msg}\n")
+        self._set_orb_state(OrbState.ERROR)
+        QTimer.singleShot(2500, lambda: self._set_orb_state(OrbState.IDLE))
+
+    def _submit_prompt(self, text: str) -> None:
         self.chat_history.append(f"You: {text}")
         self.send_button.setEnabled(False)
+        self._set_orb_state(OrbState.THINKING)
         self._worker = _ChatWorker(self._jarvis, text)
         self._worker.finished_reply.connect(self._on_reply_ok)
         self._worker.failed_reply.connect(self._on_reply_err)
         self._worker.start()
 
+    def _on_send_clicked(self) -> None:
+        text = self.prompt_input.text().strip()
+        if not text:
+            return
+        self.prompt_input.clear()
+        self._submit_prompt(text)
+
+    def _on_voice_toggled(self, checked: bool) -> None:
+        self._voice_enabled = checked
+        if not checked:
+            self._stop_voice()
+        self._apply_language_direction(self._current_language)
+
+    def _stop_voice(self) -> None:
+        if self._voice_worker is not None and self._voice_worker.isRunning():
+            self._voice_worker.cancel()
+        else:
+            stop_audio_playback()
+        self.stop_voice_button.setVisible(False)
+        self._set_orb_state(OrbState.IDLE)
+
+    def _speak_reply(self, text: str) -> None:
+        self._stop_voice()
+        self._voice_worker = _VoiceWorker(self._jarvis, text, voice_name=self._selected_voice)
+        self._voice_worker.playback_started.connect(self._on_voice_started)
+        self._voice_worker.playback_finished.connect(self._on_voice_finished)
+        self._voice_worker.playback_failed.connect(self._on_voice_failed)
+        self._voice_worker.start()
+
+    def _on_voice_started(self) -> None:
+        self.stop_voice_button.setVisible(True)
+        self._set_orb_state(OrbState.SPEAKING)
+
+    def _on_voice_finished(self) -> None:
+        self.stop_voice_button.setVisible(False)
+        self._set_orb_state(OrbState.IDLE)
+
+    def _on_voice_failed(self, error_msg: str) -> None:
+        self.stop_voice_button.setVisible(False)
+        self.chat_history.append(f"[Voice Error] {error_msg}\n")
+        self._set_orb_state(OrbState.IDLE)
+
     def _on_reply_ok(self, provider: str, content: str) -> None:
         self.chat_history.append(f"JARVIS ({provider}): {content}\n")
         self.send_button.setEnabled(True)
+        if self._voice_enabled and self._jarvis.tts_provider.is_configured():
+            self._speak_reply(content)
+        else:
+            self._set_orb_state(OrbState.SPEAKING)
+            QTimer.singleShot(1800, lambda: self._set_orb_state(OrbState.IDLE))
 
     def _on_reply_err(self, error_msg: str) -> None:
         self.chat_history.append(f"[Error] {error_msg}\n")
         self.send_button.setEnabled(True)
+        self._set_orb_state(OrbState.ERROR)
+        QTimer.singleShot(2500, lambda: self._set_orb_state(OrbState.IDLE))

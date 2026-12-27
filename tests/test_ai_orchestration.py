@@ -69,6 +69,7 @@ def test_ai_router_chat_updates_context_and_events() -> None:
 
 def test_gemini_missing_key_and_live_dependency(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("JARVIS_GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
     secrets = SecretManager(vault_path=tmp_path / "vault.json", passphrase="pw")
     cfg = GeminiConfig()

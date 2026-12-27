@@ -54,7 +54,10 @@ class GeminiTextProvider(AIProvider):
         )
 
     def _get_api_key(self) -> str | None:
-        return self._secrets.get_secret("GEMINI_API_KEY", env_aliases=("GOOGLE_API_KEY",))
+        return self._secrets.get_secret(
+            "GEMINI_API_KEY",
+            env_aliases=("JARVIS_GEMINI_API_KEY", "GOOGLE_API_KEY"),
+        )
 
     def is_configured(self) -> bool:
         return bool(self._get_api_key())
@@ -241,8 +244,11 @@ class GeminiLiveProvider(LiveSessionProvider):
             has_genai = False
         if not has_genai:
             return False, "Package 'google-genai' is not installed (see reports/PENDING_DOWNLOADS.md)."
-        if not self._secrets.get_secret("GEMINI_API_KEY", env_aliases=("GOOGLE_API_KEY",)):
-            return False, "GEMINI_API_KEY is not configured."
+        if not self._secrets.get_secret(
+            "GEMINI_API_KEY",
+            env_aliases=("JARVIS_GEMINI_API_KEY", "GOOGLE_API_KEY"),
+        ):
+            return False, "GEMINI_API_KEY / JARVIS_GEMINI_API_KEY is not configured."
         return True, "Ready"
 
     async def connect(self, *, system_prompt: str | None = None) -> None:

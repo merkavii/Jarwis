@@ -8,7 +8,8 @@
 - **GPU**: `NVIDIA GeForce RTX 4060` (`8188 MiB` VRAM, Driver `610.88`, `torch 2.5.1+cu121`)
 - **CLI Tools**: `git`, `uv`, `ollama`, `node`, `npm`
 - **Local Ollama Models**: `qwen2.5:3b` (`1.9 GB`), `bge-m3:latest` (`1.2 GB`)
-- **Installed Python Packages**: `typer 0.25.1`, `rich 14.3.2`, `pydantic 2.12.4`, `pydantic-settings 2.14.2`, `python-dotenv 1.2.1`, `PyYAML 6.0.3`, `structlog 26.1.0`, `httpx 0.28.1`, `websockets 15.0.1`, `cryptography 48.0.1`, `psutil 7.2.2`, `pywin32 311`, `google-generativeai 0.8.5`, `ollama 0.6.2`, `sounddevice 0.5.5`, `opencv-python 4.13.0.92`, `mediapipe 0.10.35`, `Pillow 13.0.0`, `faiss-cpu 1.14.3`, `SQLAlchemy 2.0.44`, `sentence-transformers 5.6.0`, `pytest 9.1.1`.
+- **Storage Policy (Off `C:`)**: Virtual environment at `D:\jarvis\.venv` (`--system-site-packages`); caches, Playwright browsers, and future AI models configured at **`G:\JARVIS_Storage`** (`cache/pip`, `cache/uv`, `cache/huggingface`, `cache/torch`, `ms-playwright`, `models`).
+- **Installed Python Packages (in `D:\jarvis\.venv` + host)**: `typer 0.25.1`, `rich 14.3.2`, `pydantic 2.14.3`, `pydantic-settings 2.14.2`, `python-dotenv 1.2.4`, `PyYAML 6.0.3`, `structlog 26.1.0`, `httpx 0.28.1`, `websockets 15.0.1`, `cryptography 48.0.1`, `psutil 7.2.2`, `pywin32 311`, `google-generativeai 0.8.5`, `google-genai 2.34.0` (pinned in `.venv` for compatibility; `3.12.0` on host), `PySide6 6.12.1`, `pipecat-ai 1.19.0`, `windows-mcp 0.8.5`, `mcp 2.3.0`, `browser-use 1.0.12`, `playwright 1.66.1` (+ Chromium `161.0.8219.4` on `G:\JARVIS_Storage\ms-playwright`), `mem0ai 2.2.1`, `faster-whisper 1.2.1`, `piper-tts 1.9.2`, `ollama 0.6.2`, `sounddevice 0.5.5`, `opencv-python 4.13.0.92`, `mediapipe 0.10.35`, `Pillow 13.0.0`, `faiss-cpu 1.14.3`, `SQLAlchemy 2.0.44`, `sentence-transformers 5.6.0`, `pytest 9.1.1`.
 
 ---
 
@@ -18,15 +19,15 @@
 
 | Component | Purpose | Required or Optional | Estimated Download Size | Installation Size | Source | Dependencies | GPU Requirement | Current Status |
 |---|---|---|---|---|---|---|---|---|
-| `PySide6` | Desktop GUI (Qt 6, Persian RTL + English LTR HUD) | Required for GUI (CLI works without it) | ~160–200 MB | ~450–550 MB | https://pypi.org/project/PySide6/ | `shiboken6`, Qt6 Windows DLLs | None (CPU/OS GPU compositor) | Pending approval |
-| `google-genai` | Official Google GenAI SDK required for Gemini Live bidirectional audio/video | Required for Gemini Live (Phase 2/3) | ~1–3 MB | ~5–10 MB | https://pypi.org/project/google-genai/ | `httpx`, `websockets`, `pydantic` (already installed) | None (Cloud API) | Pending approval |
-| `pipecat-ai` | Real-time audio/video voice pipeline, streaming, VAD & barge-in orchestration | Required for Phase 3 Voice Pipeline | ~5–15 MB | ~25–60 MB (depends on extras) | https://pypi.org/project/pipecat-ai/ | `aiohttp`, `pydantic`, `websockets` (installed); optional `silero-vad`/audio extras | Optional (CPU sufficient for pipeline; GPU helps local VAD/STT) | Pending approval |
-| `windows-mcp` + `mcp` | Windows desktop & UI automation over MCP | Required for Phase 5 Windows Automation | ~5–15 MB | ~20–40 MB | https://pypi.org/project/mcp/ & https://github.com/CursorTouch/Windows-MCP | `pydantic`, `httpx`, `pywin32`, `psutil` (installed), UIAutomation bindings | None | Pending approval |
-| `browser-use` + `playwright` | Intelligent browser automation + Chromium browser control | Required for Phase 6 Browser Automation | ~10–25 MB (Python pkgs) + ~150–180 MB (Chromium driver) | ~400–550 MB total | https://pypi.org/project/browser-use/ & https://pypi.org/project/playwright/ | `playwright`, `httpx`, `pydantic`, Chromium binary (`playwright install chromium`) | None | Pending approval |
-| `mem0ai` | Long-term persistent memory & recall layer | Required for Phase 7 Memory | ~5–15 MB | ~30–80 MB | https://pypi.org/project/mem0ai/ | `pydantic`, vector/LLM client (local `faiss-cpu`/`qdrant-client`) | None (uses embeddings/LLM) | Pending approval |
-| `faster-whisper` | Offline GPU/CPU Speech-to-Text (CTranslate2) | Optional (Phase 9 Offline STT) | ~40–90 MB (wheels + `ctranslate2`) | ~150–250 MB | https://pypi.org/project/faster-whisper/ | `ctranslate2`, `onnxruntime` (installed), `huggingface_hub` (installed) | Recommended (RTX 4060 CUDA supported) | Pending approval |
-| `piper-tts` | Offline neural Text-to-Speech | Optional (Phase 9 Offline TTS) | ~15–40 MB | ~50–100 MB | https://github.com/rhasspy/piper / https://pypi.org/project/piper-tts/ | `onnxruntime` (installed) | None (fast on CPU) | Pending approval |
-| `ffmpeg` (Windows build) | Audio/video codec transcoding helper for media pipelines | Optional (recommended for Phase 3/4/9 audio formats) | ~30–90 MB | ~100–250 MB | https://ffmpeg.org/download.html | None | None | Pending approval |
+| `PySide6` | Desktop GUI (Qt 6, Persian RTL + English LTR HUD) | Required for GUI (CLI works without it) | ~261 MB (actual wheel set incl. WebEngine) | ~550–700 MB | https://pypi.org/project/PySide6/ | `shiboken6`, `PySide6_Essentials`, `PySide6_Addons`, `PySide6_WebEngine`, `PySide6_Pdf` | None (CPU/OS GPU compositor) | **Already available (`6.12.1`)** |
+| `google-genai` | Official Google GenAI SDK required for Gemini Live bidirectional audio/video | Required for Gemini Live (Phase 2/3) | ~2 MB (actual) | ~8–15 MB | https://pypi.org/project/google-genai/ | `httpx2`, `websockets`, `pydantic`, `google-auth` | None (Cloud API) | **Already available (`2.34.0` in `.venv`)** |
+| `pipecat-ai` | Real-time audio/video voice pipeline, streaming, VAD & barge-in orchestration | Required for Phase 3 Voice Pipeline | Installed (cached on `G:`) | Installed in `D:\jarvis\.venv` | https://pypi.org/project/pipecat-ai/ | `aiohttp`, `loguru`, `soundfile`, `pipecat-resampler`, `onnxruntime` | Optional | **Already available (`1.19.0`)** |
+| `windows-mcp` + `mcp` | Windows desktop & UI automation over MCP | Required for Phase 5 Windows Automation | Installed (cached on `G:`) | Installed in `D:\jarvis\.venv` | https://pypi.org/project/mcp/ & https://github.com/CursorTouch/Windows-MCP | `fastmcp`, `comtypes`, `dxcam`, `pywin32`, `psutil` | None | **Already available (`0.8.5` / `2.3.0`)** |
+| `browser-use` + `playwright` | Intelligent browser automation + Chromium browser control | Required for Phase 6 Browser Automation | ~457 MB (Chromium + Headless Shell + Playwright FFmpeg on `G:`) | Stored on `G:\JARVIS_Storage\ms-playwright` | https://pypi.org/project/browser-use/ & https://pypi.org/project/playwright/ | `cdp-use`, `browser-harness`, Chromium `161.0.8219.4` | None | **Already available (`1.0.12` / `1.66.1`)** |
+| `mem0ai` | Long-term persistent memory & recall layer | Required for Phase 7 Memory | Installed (cached on `G:`) | Installed in `D:\jarvis\.venv` | https://pypi.org/project/mem0ai/ | `qdrant-client`, `pydantic`, `posthog` | None | **Already available (`2.2.1`)** |
+| `faster-whisper` | Offline GPU/CPU Speech-to-Text (CTranslate2) | Optional (Phase 9 Offline STT) | Installed (`ctranslate2` + `av` cached on `G:`) | Installed in `D:\jarvis\.venv` | https://pypi.org/project/faster-whisper/ | `ctranslate2`, `av`, `onnxruntime`, `huggingface_hub` | Recommended (RTX 4060 CUDA supported) | **Already available (`1.2.1`)** |
+| `piper-tts` | Offline neural Text-to-Speech | Optional (Phase 9 Offline TTS) | Installed (cached on `G:`) | Installed in `D:\jarvis\.venv` | https://github.com/rhasspy/piper / https://pypi.org/project/piper-tts/ | `onnxruntime` | None (fast on CPU) | **Already available (`1.9.2`)** |
+| `ffmpeg` (system PATH build) | Audio/video codec transcoding helper for media pipelines (note: Playwright bundled FFmpeg already exists at `G:\JARVIS_Storage\ms-playwright\ffmpeg-1013`) | Optional | ~30–90 MB | ~100–250 MB | https://ffmpeg.org/download.html | None | None | Pending approval |
 
 ### B. AI Model Weights & Voice Assets (Separate from Python Packages)
 
@@ -38,20 +39,19 @@
 
 ---
 
-## 3. Totals & Storage Summary (Estimated)
+## 3. Totals & Storage Summary (Estimated — Remaining Pending Items)
 
-- **Python Packages + Tools (All Pending Items):**
-  - Estimated Download Size: **~421 – 660 MB** (includes Playwright Chromium browser binary ~150–180 MB)
-  - Estimated Additional Disk Usage: **~1.22 – 1.83 GB**
-- **AI Model Storage (Separate from Python Packages, Offline Phase 9):**
+- **Remaining Optional System Tool (`ffmpeg` on PATH):**
+  - Estimated Download Size: **~30 – 90 MB**
+  - Estimated Additional Disk Usage: **~100 – 250 MB**
+- **AI Model Storage (Separate from Python Packages, Offline Phase 9 — NOT Downloaded Yet, Target: `G:\JARVIS_Storage\models`):**
   - Estimated Download Size: **~1.57 – 1.78 GB** (1 Whisper model + 2 Piper voices + VAD/wake-word)
   - Estimated Additional Disk Usage: **~1.68 – 1.90 GB**
-- **Combined Grand Total (if all optional + required items are approved):**
-  - Estimated Download Size: **~2.0 – 2.44 GB**
-  - Estimated Additional Disk Usage: **~2.9 – 3.73 GB**
-- **Minimum Core GUI + Gemini Live Only (`PySide6` + `google-genai`):**
-  - Estimated Download Size: **~161 – 203 MB**
-  - Estimated Additional Disk Usage: **~455 – 560 MB**
+- **Remaining Combined Grand Total (if all remaining optional items are approved):**
+  - Estimated Download Size: **~1.60 – 1.87 GB**
+  - Estimated Additional Disk Usage: **~1.78 – 2.15 GB**
+- **Already Approved & Installed:**
+  - All selected architecture Python packages are installed inside `D:\jarvis\.venv` (with pip cache and Playwright Chromium `161.0.8219.4` on `G:\JARVIS_Storage`).
 - **GPU VRAM Assessment (`NVIDIA GeForce RTX 4060`, `8188 MiB`):**
   - Cloud Gemini / Gemini Live: **0 MB VRAM**
   - Local Ollama `qwen2.5:3b` (already installed): **~2.5–3.2 GB VRAM**

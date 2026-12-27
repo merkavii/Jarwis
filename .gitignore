@@ -11,6 +11,9 @@ dist/
 .ruff_cache/
 
 # Environments & Secrets
+.venv/
+venv/
+.cache/
 .env
 .env.local
 *.key

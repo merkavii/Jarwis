@@ -39,7 +39,10 @@ def status() -> None:
     """Show JARVIS runtime, AI provider, GPU, and subsystem readiness status."""
     app = _boot_app()
     report = app.inspect_environment()
-    gemini_key = app.secrets.get_secret("GEMINI_API_KEY", env_aliases=("GOOGLE_API_KEY",))
+    gemini_key = app.secrets.get_secret(
+        "GEMINI_API_KEY",
+        env_aliases=("JARVIS_GEMINI_API_KEY", "GOOGLE_API_KEY"),
+    )
 
     table = Table(title="JARVIS System Status", show_header=True, header_style="bold cyan")
     table.add_column("Subsystem", style="bold")
@@ -79,22 +82,22 @@ def status() -> None:
     table.add_row(
         "Voice (Pipecat)",
         "[green]Installed[/green]" if app.voice_pipeline.is_backend_available() else "[yellow]Interface Only[/yellow]",
-        "pipecat-ai pending installation",
+        "Ready to wire" if app.voice_pipeline.is_backend_available() else "pipecat-ai pending installation",
     )
     table.add_row(
         "Windows-MCP",
         "[green]Installed[/green]" if app.windows_automation.is_backend_available() else "[yellow]Interface Only[/yellow]",
-        "windows-mcp + mcp pending installation",
+        "Ready to wire" if app.windows_automation.is_backend_available() else "windows-mcp + mcp pending installation",
     )
     table.add_row(
         "Browser-Use",
         "[green]Installed[/green]" if app.browser_automation.is_backend_available() else "[yellow]Interface Only[/yellow]",
-        "browser-use + playwright pending installation",
+        "Ready to wire" if app.browser_automation.is_backend_available() else "browser-use + playwright pending installation",
     )
     table.add_row(
         "Memory (Mem0)",
         "[green]Installed[/green]" if app.memory.is_backend_available() else "[yellow]Interface Only[/yellow]",
-        "mem0ai pending installation",
+        "Ready to wire" if app.memory.is_backend_available() else "mem0ai pending installation",
     )
 
     console.print(table)
@@ -131,6 +134,26 @@ def deps() -> None:
         f"{missing_count} missing (see [bold]reports/PENDING_DOWNLOADS.md[/bold])."
     )
     app.stop()
+
+
+@cli_app.command("speak")
+def speak(
+    text: str = typer.Argument(..., help="Text to speak aloud using Gemini TTS (Persian or English)."),
+    voice: Optional[str] = typer.Option(None, "--voice", "-v", help="Voice name (e.g. Charon, Kore, Puck)."),
+) -> None:
+    """Synthesize and play speech aloud via Gemini TTS."""
+    from app.voice.gemini_tts import play_audio_bytes
+
+    app = _boot_app()
+    try:
+        audio_bytes, mime_type = asyncio.run(app.tts_provider.synthesize_raw(text, voice_name=voice))
+        console.print(f"[cyan]Speaking ({app.settings.ai.gemini.tts_model})...[/cyan]")
+        play_audio_bytes(audio_bytes, mime_type)
+    except JarvisError as exc:
+        console.print(f"[red]Error:[/red] {exc.message}")
+        raise typer.Exit(code=1) from exc
+    finally:
+        app.stop()
 
 
 @cli_app.command("gui")
@@ -225,7 +248,10 @@ def config_set_provider(provider: str = typer.Argument(..., help="AI provider: g
 def keys_status() -> None:
     """Show configured secret key names (masked)."""
     app = _boot_app()
-    gemini_val = app.secrets.get_secret("GEMINI_API_KEY", env_aliases=("GOOGLE_API_KEY",))
+    gemini_val = app.secrets.get_secret(
+        "GEMINI_API_KEY",
+        env_aliases=("JARVIS_GEMINI_API_KEY", "GOOGLE_API_KEY"),
+    )
     vault_keys = app.secrets.list_keys()
     console.print(f"GEMINI_API_KEY: {mask_secret(gemini_val)}")
     console.print(f"Vault stored keys: {', '.join(vault_keys) if vault_keys else '<none>'}")

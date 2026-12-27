@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from app.ai.orchestration.context import ConversationContext
@@ -18,6 +19,8 @@ from app.core.logging import configure_logging, get_logger
 from app.memory.interfaces import Mem0MemoryAdapter
 from app.security.permissions import PermissionGuard, RiskLevel
 from app.security.secrets import SecretManager
+from app.voice.gemini_stt import GeminiSTTProvider
+from app.voice.gemini_tts import GeminiTTSProvider
 from app.voice.pipecat_adapter import PipecatVoicePipeline
 
 
@@ -31,6 +34,7 @@ class JarvisApplication:
         config_path: Path | None = None,
     ) -> None:
         self.settings = settings or load_settings(config_path=config_path)
+        self._apply_storage_environment()
         configure_logging(self.settings.logging, self.settings.project_root)
         self.logger = get_logger("jarvis.app")
 
@@ -60,6 +64,8 @@ class JarvisApplication:
 
         self.gemini_provider = GeminiTextProvider(self.settings.ai.gemini, self.secrets)
         self.gemini_live_provider = GeminiLiveProvider(self.settings.ai.gemini, self.secrets)
+        self.tts_provider = GeminiTTSProvider(self.settings.ai.gemini, self.secrets)
+        self.stt_provider = GeminiSTTProvider(self.settings.ai.gemini, self.secrets)
         self.ollama_provider = OllamaProvider(self.settings.ai.ollama)
         self.ai_router.register_provider(self.gemini_provider)
         self.ai_router.register_provider(self.ollama_provider)
@@ -72,12 +78,27 @@ class JarvisApplication:
         self._register_services()
         self._started = False
 
+    def _apply_storage_environment(self) -> None:
+        """Keep pip/uv/HuggingFace/PyTorch/Playwright caches off C: by defaulting to project paths."""
+        mappings = {
+            "PIP_CACHE_DIR": self.settings.storage.pip_cache_dir,
+            "UV_CACHE_DIR": self.settings.storage.uv_cache_dir,
+            "HF_HOME": self.settings.storage.hf_home,
+            "TORCH_HOME": self.settings.storage.torch_home,
+            "PLAYWRIGHT_BROWSERS_PATH": self.settings.storage.playwright_browsers_dir,
+        }
+        for env_key, rel_or_abs in mappings.items():
+            resolved = str(self.settings.resolve_path(rel_or_abs))
+            os.environ.setdefault(env_key, resolved)
+
     def _register_services(self) -> None:
         self.container.register("settings", self.settings)
         self.container.register("events", self.events)
         self.container.register("secrets", self.secrets)
         self.container.register("permissions", self.permissions)
         self.container.register("ai_router", self.ai_router)
+        self.container.register("tts", self.tts_provider)
+        self.container.register("stt", self.stt_provider)
         self.container.register("voice", self.voice_pipeline)
         self.container.register("windows_automation", self.windows_automation)
         self.container.register("browser_automation", self.browser_automation)

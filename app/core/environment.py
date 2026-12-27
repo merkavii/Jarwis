@@ -208,7 +208,11 @@ class EnvironmentDetector:
             self.check_package(comp, imp, dist, req, cat)
             for comp, imp, dist, req, cat in SELECTED_PACKAGES
         ]
-        has_key = bool(os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"))
+        has_key = bool(
+            os.environ.get("GEMINI_API_KEY")
+            or os.environ.get("JARVIS_GEMINI_API_KEY")
+            or os.environ.get("GOOGLE_API_KEY")
+        )
         return EnvironmentReport(
             os_name=platform.system(),
             os_release=platform.release(),

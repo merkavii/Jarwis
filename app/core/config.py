@@ -31,9 +31,23 @@ class LoggingConfig(BaseModel):
     log_dir: str = "logs"
 
 
+class StorageConfig(BaseModel):
+    """Non-C: storage paths for caches, browsers, and future AI models."""
+
+    cache_dir: str = ".cache"
+    models_dir: str = "data/models"
+    pip_cache_dir: str = ".cache/pip"
+    uv_cache_dir: str = ".cache/uv"
+    hf_home: str = ".cache/huggingface"
+    torch_home: str = ".cache/torch"
+    playwright_browsers_dir: str = ".cache/ms-playwright"
+
+
 class GeminiConfig(BaseModel):
-    model: str = "gemini-2.5-flash"
-    live_model: str = "gemini-2.5-flash-native-audio-preview-12-2025"
+    model: str = "gemini-3.5-flash-lite"
+    live_model: str = "gemini-3.8-live"
+    tts_model: str = "gemini-3.8-flash-lite-tts"
+    tts_voice: str = "Charon"
     temperature: float = Field(default=0.7, ge=0.0, le=2.0)
     max_history_turns: int = Field(default=20, ge=1, le=200)
 
@@ -106,6 +120,7 @@ class JarvisSettings(BaseModel):
     project_root: Path = PROJECT_ROOT
     app: AppConfig = Field(default_factory=AppConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
+    storage: StorageConfig = Field(default_factory=StorageConfig)
     ai: AIConfig = Field(default_factory=AIConfig)
     voice: VoiceConfig = Field(default_factory=VoiceConfig)
     vision: VisionConfig = Field(default_factory=VisionConfig)
@@ -149,6 +164,13 @@ def _apply_env_overrides(data: dict[str, Any]) -> dict[str, Any]:
         ("JARVIS_ENVIRONMENT", ("app", "environment")),
         ("JARVIS_DEFAULT_LANGUAGE", ("app", "default_language")),
         ("JARVIS_LOG_LEVEL", ("logging", "level")),
+        ("JARVIS_CACHE_DIR", ("storage", "cache_dir")),
+        ("JARVIS_MODELS_DIR", ("storage", "models_dir")),
+        ("PIP_CACHE_DIR", ("storage", "pip_cache_dir")),
+        ("UV_CACHE_DIR", ("storage", "uv_cache_dir")),
+        ("HF_HOME", ("storage", "hf_home")),
+        ("TORCH_HOME", ("storage", "torch_home")),
+        ("PLAYWRIGHT_BROWSERS_PATH", ("storage", "playwright_browsers_dir")),
         ("JARVIS_ACTIVE_PROVIDER", ("ai", "active_provider")),
         ("JARVIS_GEMINI_MODEL", ("ai", "gemini", "model")),
         ("JARVIS_GEMINI_LIVE_MODEL", ("ai", "gemini", "live_model")),

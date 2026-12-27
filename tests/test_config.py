@@ -15,6 +15,7 @@ def test_load_default_settings() -> None:
     assert settings.app.name == "JARVIS"
     assert settings.app.default_language in ("fa", "en")
     assert settings.ai.active_provider in ("gemini", "ollama")
+    assert settings.resolve_path(settings.storage.models_dir).drive.upper() != "C:"
 
 
 def test_user_override_and_save(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
