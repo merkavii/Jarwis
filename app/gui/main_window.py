@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMessageBox,
     QPushButton,
     QTextEdit,
     QVBoxLayout,
@@ -25,6 +26,33 @@ from app.voice.interfaces import SpeechLanguage
 
 if TYPE_CHECKING:
     from app.main_app import JarvisApplication
+
+
+class _StatusWorker(QThread):
+    status_ready = Signal(str)
+
+    def __init__(self, jarvis: JarvisApplication) -> None:
+        super().__init__()
+        self._jarvis = jarvis
+
+    def run(self) -> None:
+        report = self._jarvis.inspect_environment()
+        gpu_line = f"GPU: {report.gpu.name} ({report.gpu.vram_total_mb} MB)" if report.gpu.available else "GPU: N/A"
+        ollama_line = f"Ollama Models: {', '.join(report.ollama.models) or 'None'}"
+        gemini_line = f"Gemini Key: {'Configured' if self._jarvis.gemini_provider.is_configured() else 'Missing'}"
+        lines = [
+            f"OS: {report.os_name} {report.os_release}",
+            f"Python: {report.python_version}",
+            gpu_line,
+            ollama_line,
+            gemini_line,
+            f"Gemini Live: {'Ready' if self._jarvis.gemini_live_provider.is_ready()[0] else 'Pending Key'}",
+            f"Voice (Pipecat): {'Installed' if self._jarvis.voice_pipeline.is_backend_available() else 'Pending'}",
+            f"Windows-MCP: {'Installed' if self._jarvis.windows_automation.is_backend_available() else 'Pending'}",
+            f"Browser-Use: {'Installed' if self._jarvis.browser_automation.is_backend_available() else 'Pending'}",
+            f"Memory (Mem0): {'Installed' if self._jarvis.memory.is_backend_available() else 'Pending'}",
+        ]
+        self.status_ready.emit("\n".join(lines))
 
 
 class _ChatWorker(QThread):
@@ -159,10 +187,13 @@ QPushButton:disabled {
 class JarvisMainWindow(QMainWindow):
     """JARVIS Phase 1/8 desktop HUD foundation built with PySide6."""
 
+    permission_requested = Signal(object, object)  # (ActionRequest, holder dict)
+
     def __init__(self, jarvis: JarvisApplication) -> None:
         super().__init__()
         self._jarvis = jarvis
         self._worker: _ChatWorker | None = None
+        self._status_worker: _StatusWorker | None = None
         self._voice_worker: _VoiceWorker | None = None
         self._stt_worker: _STTWorker | None = None
         self._recorder = MicrophoneRecorder(
@@ -178,8 +209,32 @@ class JarvisMainWindow(QMainWindow):
         self.setStyleSheet(DARK_HUD_STYLESHEET)
 
         self._build_ui()
+        self.permission_requested.connect(self._show_permission_dialog)
+        self._jarvis.permissions._confirm_callback = self._confirm_from_any_thread
         self._apply_language_direction(jarvis.settings.app.default_language)
-        self._refresh_status()
+        self.status_box.setPlainText("Loading system status...")
+        QTimer.singleShot(50, self._refresh_status)
+
+    def _confirm_from_any_thread(self, request: object) -> bool:
+        import threading
+
+        holder: dict[str, object] = {"approved": False, "event": threading.Event()}
+        self.permission_requested.emit(request, holder)
+        holder["event"].wait(timeout=60)  # type: ignore[union-attr]
+        return bool(holder["approved"])
+
+    def _show_permission_dialog(self, request: object, holder: dict[str, object]) -> None:
+        title = "تایید عملیات JARVIS" if self._current_language == "fa" else "JARVIS Action Confirmation"
+        desc = getattr(request, "description", str(request))
+        risk = getattr(getattr(request, "risk", None), "value", "high")
+        body = (
+            f"آیا اجازه انجام این عملیات ({risk}) را می‌دهید؟\n\n{desc}"
+            if self._current_language == "fa"
+            else f"Allow this {risk}-risk action?\n\n{desc}"
+        )
+        reply = QMessageBox.question(self, title, body, QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        holder["approved"] = reply == QMessageBox.StandardButton.Yes
+        holder["event"].set()  # type: ignore[union-attr]
 
     def _build_ui(self) -> None:
         root = QWidget()
@@ -305,23 +360,9 @@ class JarvisMainWindow(QMainWindow):
         self.orb_state_label.setText(self.orb_widget.state_label(self._current_language))
 
     def _refresh_status(self) -> None:
-        report = self._jarvis.inspect_environment()
-        gpu_line = f"GPU: {report.gpu.name} ({report.gpu.vram_total_mb} MB)" if report.gpu.available else "GPU: N/A"
-        ollama_line = f"Ollama Models: {', '.join(report.ollama.models) or 'None'}"
-        gemini_line = f"Gemini Key: {'Configured' if self._jarvis.gemini_provider.is_configured() else 'Missing'}"
-        lines = [
-            f"OS: {report.os_name} {report.os_release}",
-            f"Python: {report.python_version}",
-            gpu_line,
-            ollama_line,
-            gemini_line,
-            f"Gemini Live: {'Ready' if self._jarvis.gemini_live_provider.is_ready()[0] else 'Pending Key'}",
-            f"Voice (Pipecat): {'Installed' if self._jarvis.voice_pipeline.is_backend_available() else 'Pending'}",
-            f"Windows-MCP: {'Installed' if self._jarvis.windows_automation.is_backend_available() else 'Pending'}",
-            f"Browser-Use: {'Installed' if self._jarvis.browser_automation.is_backend_available() else 'Pending'}",
-            f"Memory (Mem0): {'Installed' if self._jarvis.memory.is_backend_available() else 'Pending'}",
-        ]
-        self.status_box.setPlainText("\n".join(lines))
+        self._status_worker = _StatusWorker(self._jarvis)
+        self._status_worker.status_ready.connect(self.status_box.setPlainText)
+        self._status_worker.start()
 
     def _on_provider_changed(self, name: str) -> None:
         if name:

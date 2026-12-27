@@ -30,9 +30,30 @@ class GeminiTextProvider(AIProvider):
     package or direct Gemini REST API via `httpx` when an API key is configured.
     """
 
-    def __init__(self, config: GeminiConfig, secrets: SecretManager) -> None:
+    def __init__(
+        self,
+        config: GeminiConfig,
+        secrets: SecretManager,
+        *,
+        tools: list[Any] | None = None,
+    ) -> None:
         self._config = config
         self._secrets = secrets
+        self._tools: list[Any] = list(tools) if tools else []
+        self._genai_client: Any = None
+        self._genai_client_key: str | None = None
+
+    def set_tools(self, tools: list[Any]) -> None:
+        """Attach callable Python tools for Gemini automatic function calling."""
+        self._tools = list(tools)
+
+    def _get_genai_client(self, api_key: str) -> Any:
+        if self._genai_client is None or self._genai_client_key != api_key:
+            from google import genai  # type: ignore[import-not-found]
+
+            self._genai_client = genai.Client(api_key=api_key)
+            self._genai_client_key = api_key
+        return self._genai_client
 
     @property
     def name(self) -> str:
@@ -113,15 +134,15 @@ class GeminiTextProvider(AIProvider):
         temperature: float,
         system_prompt: str | None,
     ) -> AIResponse:
-        from google import genai  # type: ignore[import-not-found]
         from google.genai import types  # type: ignore[import-not-found]
 
         def _call() -> AIResponse:
-            client = genai.Client(api_key=api_key)
+            client = self._get_genai_client(api_key)
             contents = self._to_rest_contents(messages)
             config = types.GenerateContentConfig(
                 temperature=temperature,
                 system_instruction=system_prompt,
+                tools=self._tools or None,
             )
             resp = client.models.generate_content(
                 model=self._config.model,
@@ -223,9 +244,30 @@ class GeminiLiveProvider(LiveSessionProvider):
     Requires the `google-genai` package (pending user approval) and a valid `GEMINI_API_KEY`.
     """
 
-    def __init__(self, config: GeminiConfig, secrets: SecretManager) -> None:
+    def __init__(
+        self,
+        config: GeminiConfig,
+        secrets: SecretManager,
+        *,
+        tools: list[Any] | None = None,
+    ) -> None:
         self._config = config
         self._secrets = secrets
+        self._tools: list[Any] = list(tools) if tools else []
+        self._genai_client: Any = None
+        self._genai_client_key: str | None = None
+
+    def set_tools(self, tools: list[Any]) -> None:
+        """Attach callable Python tools for Gemini automatic function calling."""
+        self._tools = list(tools)
+
+    def _get_genai_client(self, api_key: str) -> Any:
+        if self._genai_client is None or self._genai_client_key != api_key:
+            from google import genai  # type: ignore[import-not-found]
+
+            self._genai_client = genai.Client(api_key=api_key)
+            self._genai_client_key = api_key
+        return self._genai_client
         self._state = LiveSessionState.IDLE
         self._session: Any = None
 

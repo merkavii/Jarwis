@@ -110,11 +110,14 @@ def build_orb_html(*, background_hex: str = "#111520") -> str:
     width: 100px;
     height: 100px;
     border-radius: 50%;
-    transform: scale(var(--size));
-    transition: transform 0.35s ease;
+    transform: translate3d(0, 0, 0) scale(var(--size));
+    transition: transform 0.3s ease;
+    will-change: transform, filter;
+    backface-visibility: hidden;
+    contain: layout style;
     box-shadow:
-      0 0 25px 0 var(--color-three),
-      0 20px 50px 0 var(--color-four);
+      0 0 22px 0 var(--color-three),
+      0 14px 36px 0 var(--color-four);
     animation: colorize calc(var(--time-animation) * 3) ease-in-out infinite;
   }}
 
@@ -153,12 +156,12 @@ def build_orb_html(*, background_hex: str = "#111520") -> str:
   }}
 
   .loader svg #clipping {{
-    filter: contrast(15);
-    animation: roundness calc(var(--time-animation) / 2) linear infinite;
+    filter: contrast(10);
   }}
 
   .loader svg #clipping polygon {{
-    filter: blur(7px);
+    filter: blur(5px);
+    will-change: transform;
   }}
 
   .loader svg #clipping polygon:nth-child(1) {{

@@ -93,6 +93,16 @@ class GeminiSTTProvider(STTProvider):
     def __init__(self, config: GeminiConfig, secrets: SecretManager) -> None:
         self._config = config
         self._secrets = secrets
+        self._client = None
+        self._client_key: str | None = None
+
+    def _get_client(self, api_key: str):
+        if self._client is None or self._client_key != api_key:
+            from google import genai
+
+            self._client = genai.Client(api_key=api_key)
+            self._client_key = api_key
+        return self._client
 
     def _get_api_key(self) -> str | None:
         return self._secrets.get_secret(
@@ -128,10 +138,9 @@ class GeminiSTTProvider(STTProvider):
         )
 
         def _call() -> str:
-            from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=api_key)
+            client = self._get_client(api_key)
             resp = client.models.generate_content(
                 model=self._config.model,
                 contents=[

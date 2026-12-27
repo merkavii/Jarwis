@@ -11,6 +11,7 @@ from app.ai.providers.gemini import GeminiLiveProvider, GeminiTextProvider
 from app.ai.providers.ollama_provider import OllamaProvider
 from app.automation.browser.interfaces import BrowserUseAdapter
 from app.automation.windows.interfaces import WindowsMCPClient
+from app.automation.windows.local_executor import LocalWindowsExecutor
 from app.core.config import JarvisSettings, load_settings
 from app.core.container import ServiceContainer
 from app.core.environment import EnvironmentDetector, EnvironmentReport
@@ -71,12 +72,56 @@ class JarvisApplication:
         self.ai_router.register_provider(self.ollama_provider)
 
         self.voice_pipeline = PipecatVoicePipeline(self.settings.voice, self.events)
+        self.windows_executor = LocalWindowsExecutor(self.permissions)
         self.windows_automation = WindowsMCPClient(self.permissions)
         self.browser_automation = BrowserUseAdapter(self.permissions)
         self.memory = Mem0MemoryAdapter(redact_sensitive=self.settings.memory.redact_sensitive_data)
 
+        self.gemini_provider.set_tools(self._build_desktop_tools())
         self._register_services()
         self._started = False
+
+    def _build_desktop_tools(self) -> list:
+        """Expose safe Windows desktop actions to Gemini automatic function calling."""
+        executor = self.windows_executor
+
+        def launch_application(app_name: str) -> dict:
+            """Launch a desktop application on the user's Windows 11 PC (e.g. spotify, chrome, notepad, calculator)."""
+            try:
+                return executor.launch_application_sync(app_name)
+            except Exception as exc:  # noqa: BLE001
+                return {"launched": False, "message": str(exc)}
+
+        def open_url(url: str) -> dict:
+            """Open an http:// or https:// URL in the user's default Windows browser."""
+            try:
+                return executor.open_url_sync(url)
+            except Exception as exc:  # noqa: BLE001
+                return {"opened": False, "message": str(exc)}
+
+        def list_windows() -> list[dict]:
+            """List visible open desktop windows on Windows."""
+            try:
+                return [
+                    {"title": w.title, "process": w.process_name, "active": w.is_active}
+                    for w in executor.list_windows_sync()[:25]
+                ]
+            except Exception as exc:  # noqa: BLE001
+                return [{"error": str(exc)}]
+
+        def focus_window(title_query: str) -> dict:
+            """Bring an open Windows application window matching title_query to the foreground."""
+            try:
+                found = executor.focus_window_sync(title_query)
+                return {"focused": found, "query": title_query}
+            except Exception as exc:  # noqa: BLE001
+                return {"focused": False, "message": str(exc)}
+
+        def get_system_status() -> dict:
+            """Get live CPU, RAM, and disk usage metrics from this Windows PC."""
+            return executor.get_system_status_sync()
+
+        return [launch_application, open_url, list_windows, focus_window, get_system_status]
 
     def _apply_storage_environment(self) -> None:
         """Keep pip/uv/HuggingFace/PyTorch/Playwright caches off C: by defaulting to project paths."""
@@ -100,6 +145,7 @@ class JarvisApplication:
         self.container.register("tts", self.tts_provider)
         self.container.register("stt", self.stt_provider)
         self.container.register("voice", self.voice_pipeline)
+        self.container.register("windows_executor", self.windows_executor)
         self.container.register("windows_automation", self.windows_automation)
         self.container.register("browser_automation", self.browser_automation)
         self.container.register("memory", self.memory)
