@@ -26,3 +26,22 @@ def test_get_system_status_metrics() -> None:
     metrics = LocalWindowsExecutor.get_system_status_sync()
     assert "cpu_percent" in metrics
     assert metrics["ram_total_gb"] > 0
+    assert isinstance(metrics["disk_free_gb"], dict)
+
+
+def test_new_readonly_and_guarded_tools() -> None:
+    denied_guard = PermissionGuard(confirm_callback=lambda _req: False, require_confirmation_from=RiskLevel.HIGH)
+    executor = LocalWindowsExecutor(denied_guard)
+
+    procs = executor.list_top_processes_sync(limit=5)
+    assert len(procs) > 0
+    assert "name" in procs[0]
+
+    net = executor.get_network_status_sync()
+    assert "active_interfaces" in net
+
+    files = executor.find_files_sync(folder="jarvis", pattern="*.md")
+    assert any("README.md" in f for f in files)
+
+    with pytest.raises(SecurityPermissionError):
+        executor.run_powershell_command_sync("Get-Date")

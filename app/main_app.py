@@ -118,10 +118,80 @@ class JarvisApplication:
                 return {"focused": False, "message": str(exc)}
 
         def get_system_status() -> dict:
-            """Get live CPU, RAM, and disk usage metrics from this Windows PC."""
+            """Get live CPU, RAM, battery, and disk free space metrics for all drives on this Windows PC."""
             return executor.get_system_status_sync()
 
-        return [launch_application, open_url, list_windows, focus_window, get_system_status]
+        def check_windows_security() -> dict:
+            """Read-only check of Windows Defender antivirus, real-time protection, signature age, and recent threats. Makes zero changes."""
+            try:
+                return executor.check_windows_security_sync()
+            except Exception as exc:  # noqa: BLE001
+                return {"error": str(exc)}
+
+        def check_windows_updates(online_search: bool = True) -> dict:
+            """Read-only check of pending Windows Updates, reboot-required flag, and recent installed hotfixes. Makes zero changes."""
+            try:
+                return executor.check_windows_updates_sync(online_search=online_search)
+            except Exception as exc:  # noqa: BLE001
+                return {"error": str(exc)}
+
+        def list_top_processes(limit: int = 10, sort_by: str = "memory") -> list[dict]:
+            """List top running Windows processes sorted by 'memory' or 'cpu'."""
+            try:
+                return executor.list_top_processes_sync(limit=limit, sort_by=sort_by)
+            except Exception as exc:  # noqa: BLE001
+                return [{"error": str(exc)}]
+
+        def get_network_status() -> dict:
+            """Get active Windows network interfaces, IPv4 addresses, and data counters."""
+            try:
+                return executor.get_network_status_sync()
+            except Exception as exc:  # noqa: BLE001
+                return {"error": str(exc)}
+
+        def list_installed_apps(query: str = "") -> list[dict]:
+            """Search installed Windows Start Menu applications by name (read-only)."""
+            try:
+                return executor.list_installed_apps_sync(query=query)
+            except Exception as exc:  # noqa: BLE001
+                return [{"error": str(exc)}]
+
+        def find_files(folder: str = "Downloads", pattern: str = "*") -> list[str]:
+            """Search files matching a glob pattern inside Downloads, Desktop, Documents, Pictures, jarvis, or an explicit path."""
+            try:
+                return executor.find_files_sync(folder=folder, pattern=pattern)
+            except Exception as exc:  # noqa: BLE001
+                return [f"error: {exc}"]
+
+        def read_clipboard() -> str:
+            """Read the current text stored in the Windows clipboard (read-only)."""
+            try:
+                return executor.read_clipboard_sync()
+            except Exception as exc:  # noqa: BLE001
+                return f"error: {exc}"
+
+        def run_powershell_command(command: str) -> dict:
+            """Run a PowerShell command ONLY after explicit user confirmation via GUI Yes/No popup."""
+            try:
+                return executor.run_powershell_command_sync(command)
+            except Exception as exc:  # noqa: BLE001
+                return {"executed": False, "message": str(exc)}
+
+        return [
+            launch_application,
+            open_url,
+            list_windows,
+            focus_window,
+            get_system_status,
+            check_windows_security,
+            check_windows_updates,
+            list_top_processes,
+            get_network_status,
+            list_installed_apps,
+            find_files,
+            read_clipboard,
+            run_powershell_command,
+        ]
 
     def _apply_storage_environment(self) -> None:
         """Keep pip/uv/HuggingFace/PyTorch/Playwright caches off C: by defaulting to project paths."""

@@ -267,13 +267,290 @@ class LocalWindowsExecutor(WindowsAutomationAdapter):
     @staticmethod
     def get_system_status_sync() -> dict[str, Any]:
         vm = psutil.virtual_memory()
-        disk_d = psutil.disk_usage("D:\\") if os.path.exists("D:\\") else None
-        disk_g = psutil.disk_usage("G:\\") if os.path.exists("G:\\") else None
+        disks: dict[str, float] = {}
+        for letter in ("C", "D", "E", "F", "G"):
+            root = f"{letter}:\\"
+            if os.path.exists(root):
+                try:
+                    disks[letter] = round(psutil.disk_usage(root).free / (1024**3), 2)
+                except OSError:
+                    pass
+        battery = psutil.sensors_battery()
         return {
             "cpu_percent": psutil.cpu_percent(interval=0.2),
             "ram_used_gb": round(vm.used / (1024**3), 2),
             "ram_total_gb": round(vm.total / (1024**3), 2),
             "ram_percent": vm.percent,
-            "disk_d_free_gb": round(disk_d.free / (1024**3), 2) if disk_d else None,
-            "disk_g_free_gb": round(disk_g.free / (1024**3), 2) if disk_g else None,
+            "disk_free_gb": disks,
+            "battery_percent": round(battery.percent, 1) if battery else None,
+            "power_plugged": battery.power_plugged if battery else None,
+        }
+
+    @staticmethod
+    def _run_ps_json(script: str, *, timeout: int = 8) -> Any:
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", script],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return None
+        return json.loads(proc.stdout)
+
+    def check_windows_security_sync(self) -> dict[str, Any]:
+        """Read-only Windows Defender and active threat status (makes NO changes)."""
+        self._guard.authorize_or_raise(
+            ActionRequest(
+                domain="windows",
+                action="check_windows_security",
+                description="Inspect Windows Defender protection status and active threats (read-only)",
+                risk=RiskLevel.LOW,
+            )
+        )
+        status: dict[str, Any] = {}
+        try:
+            raw = self._run_ps_json(
+                "Get-MpComputerStatus | Select-Object AntivirusEnabled, RealTimeProtectionEnabled, "
+                "AntispywareEnabled, BehaviorMonitorEnabled, IoavProtectionEnabled, "
+                "AntivirusSignatureAge, QuickScanEndTime, FullScanEndTime | ConvertTo-Json -Compress",
+                timeout=8,
+            )
+            if isinstance(raw, dict):
+                status["defender"] = raw
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            status["defender_error"] = str(exc)
+
+        try:
+            threats = self._run_ps_json(
+                "$t = Get-MpThreatDetection -ErrorAction SilentlyContinue | Select-Object -First 5 "
+                "ThreatID, InitialDetectionTime, Resources; if ($t) { $t | ConvertTo-Json -Compress } else { '[]' }",
+                timeout=8,
+            )
+            if isinstance(threats, dict):
+                threats = [threats]
+            status["recent_threats"] = threats if isinstance(threats, list) else []
+        except (OSError, ValueError, subprocess.SubprocessError):
+            status["recent_threats"] = []
+
+        return status
+
+    def check_windows_updates_sync(self, *, online_search: bool = True) -> dict[str, Any]:
+        """Read-only Windows Update check and pending reboot status (installs/changes NOTHING)."""
+        self._guard.authorize_or_raise(
+            ActionRequest(
+                domain="windows",
+                action="check_windows_updates",
+                description="Check pending Windows updates and reboot status (read-only)",
+                risk=RiskLevel.LOW,
+            )
+        )
+        result: dict[str, Any] = {"changes_made": False}
+
+        # Pending reboot check (read-only registry paths)
+        try:
+            reboot = self._run_ps_json(
+                "$r = (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired') "
+                "-or (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootPending'); "
+                "@{reboot_required=$r} | ConvertTo-Json -Compress",
+                timeout=5,
+            )
+            result["reboot_required"] = bool(reboot.get("reboot_required")) if isinstance(reboot, dict) else False
+        except (OSError, ValueError, subprocess.SubprocessError):
+            result["reboot_required"] = None
+
+        # Recent installed hotfixes
+        try:
+            hotfixes = self._run_ps_json(
+                "Get-HotFix | Sort-Object InstalledOn -Descending | Select-Object -First 5 "
+                "HotFixID, Description, @{N='InstalledOn';E={if($_.InstalledOn){$_.InstalledOn.ToString('yyyy-MM-dd')}else{''}}} "
+                "| ConvertTo-Json -Compress",
+                timeout=8,
+            )
+            if isinstance(hotfixes, dict):
+                hotfixes = [hotfixes]
+            result["recent_hotfixes"] = hotfixes if isinstance(hotfixes, list) else []
+        except (OSError, ValueError, subprocess.SubprocessError):
+            result["recent_hotfixes"] = []
+
+        # Pending software updates (read-only COM search)
+        if online_search:
+            try:
+                pending = self._run_ps_json(
+                    "$s = New-Object -ComObject Microsoft.Update.Session; "
+                    "$sr = $s.CreateUpdateSearcher(); "
+                    "$res = $sr.Search(\"IsInstalled=0 and Type='Software'\"); "
+                    "$items = @($res.Updates | Select-Object -First 10 Title, MsrcSeverity, IsMandatory); "
+                    "@{count=$res.Updates.Count; updates=$items} | ConvertTo-Json -Compress -Depth 3",
+                    timeout=20,
+                )
+                if isinstance(pending, dict):
+                    result["pending_updates_count"] = pending.get("count", 0)
+                    result["pending_updates"] = pending.get("updates", [])
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                result["pending_updates_error"] = str(exc)
+
+        return result
+
+    def list_top_processes_sync(self, *, limit: int = 10, sort_by: str = "memory") -> list[dict[str, Any]]:
+        """Return top running processes sorted by memory or cpu usage (read-only)."""
+        self._guard.authorize_or_raise(
+            ActionRequest(
+                domain="windows",
+                action="list_top_processes",
+                description="Inspect top running Windows processes",
+                risk=RiskLevel.LOW,
+            )
+        )
+        rows: list[dict[str, Any]] = []
+        for proc in psutil.process_iter(["pid", "name", "memory_percent", "cpu_percent"]):
+            try:
+                info = proc.info
+                rows.append(
+                    {
+                        "pid": info["pid"],
+                        "name": info["name"] or "unknown",
+                        "ram_percent": round(float(info.get("memory_percent") or 0.0), 2),
+                        "cpu_percent": round(float(info.get("cpu_percent") or 0.0), 1),
+                    }
+                )
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+        key = "cpu_percent" if sort_by == "cpu" else "ram_percent"
+        rows.sort(key=lambda r: r[key], reverse=True)
+        return rows[: max(1, min(limit, 25))]
+
+    def get_network_status_sync(self) -> dict[str, Any]:
+        """Read-only network interface addresses and traffic counters."""
+        self._guard.authorize_or_raise(
+            ActionRequest(
+                domain="windows",
+                action="get_network_status",
+                description="Read local network interfaces and traffic statistics",
+                risk=RiskLevel.LOW,
+            )
+        )
+        import socket
+
+        addrs = psutil.net_if_addrs()
+        stats = psutil.net_if_stats()
+        active_ifaces: list[dict[str, Any]] = []
+        for name, nic_addrs in addrs.items():
+            st = stats.get(name)
+            if not st or not st.isup:
+                continue
+            ipv4 = [a.address for a in nic_addrs if a.family == socket.AF_INET and not a.address.startswith("127.")]
+            if ipv4:
+                active_ifaces.append({"interface": name, "ipv4": ipv4, "speed_mbps": st.speed})
+        counters = psutil.net_io_counters()
+        return {
+            "active_interfaces": active_ifaces,
+            "sent_mb": round(counters.bytes_sent / (1024**2), 1),
+            "received_mb": round(counters.bytes_recv / (1024**2), 1),
+        }
+
+    def list_installed_apps_sync(self, query: str = "", *, limit: int = 30) -> list[dict[str, str]]:
+        """List or search installed Windows Start Menu apps (read-only)."""
+        self._guard.authorize_or_raise(
+            ActionRequest(
+                domain="windows",
+                action="list_installed_apps",
+                description="Search installed Windows applications",
+                risk=RiskLevel.LOW,
+            )
+        )
+        needle = query.strip().lower()
+        try:
+            raw = self._run_ps_json(
+                "Get-StartApps | Sort-Object Name | Select-Object Name, AppID | ConvertTo-Json -Compress",
+                timeout=6,
+            )
+            items = raw if isinstance(raw, list) else ([raw] if raw else [])
+            results: list[dict[str, str]] = []
+            for item in items:
+                name = str(item.get("Name", ""))
+                if not needle or needle in name.lower():
+                    results.append({"name": name, "app_id": str(item.get("AppID", ""))})
+                    if len(results) >= max(1, min(limit, 100)):
+                        break
+            return results
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return []
+
+    def find_files_sync(self, folder: str = "Downloads", pattern: str = "*", *, limit: int = 20) -> list[str]:
+        """Safely search files by glob pattern in a user folder (read-only)."""
+        self._guard.authorize_or_raise(
+            ActionRequest(
+                domain="filesystem",
+                action="find_files",
+                description=f"Search files matching '{pattern}' in '{folder}'",
+                risk=RiskLevel.LOW,
+            )
+        )
+        from pathlib import Path
+
+        home = Path.home()
+        aliases = {
+            "downloads": home / "Downloads",
+            "desktop": home / "Desktop",
+            "documents": home / "Documents",
+            "pictures": home / "Pictures",
+            "jarvis": Path("D:\\jarvis"),
+        }
+        target_dir = aliases.get(folder.strip().lower(), Path(os.path.expandvars(folder)))
+        if not target_dir.exists() or not target_dir.is_dir():
+            return []
+        matches: list[str] = []
+        for entry in target_dir.glob(pattern):
+            matches.append(str(entry))
+            if len(matches) >= max(1, min(limit, 50)):
+                break
+        return matches
+
+    def read_clipboard_sync(self) -> str:
+        """Read current text from the Windows clipboard (read-only)."""
+        self._guard.authorize_or_raise(
+            ActionRequest(
+                domain="windows",
+                action="read_clipboard",
+                description="Read current clipboard text",
+                risk=RiskLevel.LOW,
+            )
+        )
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", "Get-Clipboard -Raw"],
+            capture_output=True,
+            text=True,
+            timeout=4,
+            check=False,
+        )
+        return proc.stdout if proc.returncode == 0 else ""
+
+    def run_powershell_command_sync(self, command: str) -> dict[str, Any]:
+        """Execute a PowerShell command ONLY after explicit user HIGH-risk confirmation."""
+        cleaned = command.strip()
+        if not cleaned:
+            return {"executed": False, "message": "Empty command."}
+        self._guard.authorize_or_raise(
+            ActionRequest(
+                domain="windows",
+                action="run_powershell_command",
+                description=f"Execute PowerShell command:\n{cleaned}",
+                risk=RiskLevel.HIGH,
+                metadata={"command": cleaned},
+            )
+        )
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", cleaned],
+            capture_output=True,
+            text=True,
+            timeout=25,
+            check=False,
+        )
+        return {
+            "executed": True,
+            "exit_code": proc.returncode,
+            "stdout": proc.stdout[:3000],
+            "stderr": proc.stderr[:1000],
         }
