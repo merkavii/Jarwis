@@ -141,14 +141,11 @@ def speak(
     text: str = typer.Argument(..., help="Text to speak aloud using Gemini TTS (Persian or English)."),
     voice: Optional[str] = typer.Option(None, "--voice", "-v", help="Voice name (e.g. Charon, Kore, Puck)."),
 ) -> None:
-    """Synthesize and play speech aloud via Gemini TTS."""
-    from app.voice.gemini_tts import play_audio_bytes
-
+    """Synthesize and stream speech aloud via Gemini TTS."""
     app = _boot_app()
     try:
-        audio_bytes, mime_type = asyncio.run(app.tts_provider.synthesize_raw(text, voice_name=voice))
-        console.print(f"[cyan]Speaking ({app.settings.ai.gemini.tts_model})...[/cyan]")
-        play_audio_bytes(audio_bytes, mime_type)
+        console.print(f"[cyan]Speaking ({app.settings.ai.gemini.tts_model}, streaming)...[/cyan]")
+        app.tts_provider.stream_and_play(text, voice_name=voice)
     except JarvisError as exc:
         console.print(f"[red]Error:[/red] {exc.message}")
         raise typer.Exit(code=1) from exc

@@ -12,7 +12,7 @@ import pytest
 from app.core.config import GeminiConfig
 from app.core.exceptions import AuthenticationError, ProviderError
 from app.security.secrets import SecretManager
-from app.voice.gemini_tts import GeminiTTSProvider, decode_audio_bytes
+from app.voice.gemini_tts import GeminiTTSProvider, decode_audio_bytes, strip_wav_header_if_present
 
 
 def _make_wav_bytes(sample_rate: int = 24000, frames: int = 100) -> bytes:
@@ -50,3 +50,17 @@ def test_gemini_tts_validation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         asyncio.run(tts.synthesize_raw("   "))
     with pytest.raises(AuthenticationError):
         asyncio.run(tts.synthesize_raw("سلام"))
+
+
+def test_strip_wav_header_if_present() -> None:
+    wav_data = _make_wav_bytes(sample_rate=24000, frames=50)
+    pcm, rate, ch = strip_wav_header_if_present(wav_data)
+    assert rate == 24000
+    assert ch == 1
+    assert len(pcm) == 100
+
+    raw = b"\x01\x02\x03\x04"
+    same, raw_rate, raw_ch = strip_wav_header_if_present(raw)
+    assert same == raw
+    assert raw_rate is None
+    assert raw_ch is None

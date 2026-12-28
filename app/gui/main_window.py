@@ -36,9 +36,10 @@ class _StatusWorker(QThread):
         self._jarvis = jarvis
 
     def run(self) -> None:
-        # Warm up STT client in background alongside hardware scan
+        # Warm up STT and TTS clients in background alongside hardware scan
         try:
             self._jarvis.stt_provider.warmup()
+            self._jarvis.tts_provider.warmup()
         except Exception:  # noqa: BLE001
             pass
         report = self._jarvis.inspect_environment()
@@ -84,28 +85,28 @@ class _VoiceWorker(QThread):
 
     def __init__(self, jarvis: JarvisApplication, text: str, *, voice_name: str | None = None) -> None:
         super().__init__()
+        import threading
+
         self._jarvis = jarvis
         self._text = text
         self._voice_name = voice_name
-        self._cancelled = False
+        self._cancel_event = threading.Event()
 
     def cancel(self) -> None:
-        self._cancelled = True
+        self._cancel_event.set()
         stop_audio_playback()
 
     def run(self) -> None:
         try:
-            audio_bytes, mime_type = asyncio.run(
-                self._jarvis.tts_provider.synthesize_raw(self._text, voice_name=self._voice_name)
+            self._jarvis.tts_provider.stream_and_play(
+                self._text,
+                voice_name=self._voice_name,
+                cancel_event=self._cancel_event,
+                on_first_chunk=self.playback_started.emit,
             )
-            if self._cancelled:
-                self.playback_finished.emit()
-                return
-            self.playback_started.emit()
-            play_audio_bytes(audio_bytes, mime_type)
             self.playback_finished.emit()
         except Exception as exc:  # noqa: BLE001
-            if not self._cancelled:
+            if not self._cancel_event.is_set():
                 self.playback_failed.emit(str(exc))
             else:
                 self.playback_finished.emit()
