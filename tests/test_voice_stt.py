@@ -7,12 +7,19 @@ import io
 import wave
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from app.core.config import GeminiConfig
 from app.core.exceptions import AuthenticationError
 from app.security.secrets import SecretManager
-from app.voice.gemini_stt import SUPPORTED_GEMINI_VOICES, GeminiSTTProvider, pcm16_to_wav_bytes
+from app.voice.gemini_stt import (
+    SUPPORTED_GEMINI_VOICES,
+    GeminiSTTProvider,
+    encode_audio_for_upload,
+    pcm16_to_wav_bytes,
+    trim_silence_pcm16,
+)
 
 
 def test_pcm16_to_wav_bytes() -> None:
@@ -38,3 +45,18 @@ def test_gemini_stt_missing_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     with pytest.raises(AuthenticationError):
         asyncio.run(stt.transcribe_wav(wav))
     assert "Charon" in SUPPORTED_GEMINI_VOICES
+
+
+def test_trim_silence_and_flac_compression() -> None:
+    silence = np.zeros(8000, dtype=np.int16)
+    tone = (np.sin(2 * np.pi * 300 * np.linspace(0, 0.5, 8000)) * 4000).astype(np.int16)
+    combined = np.concatenate([silence, tone, silence]).tobytes()
+
+    assert trim_silence_pcm16(silence.tobytes()) == b""
+    trimmed = trim_silence_pcm16(combined, sample_rate=16000)
+    assert 0 < len(trimmed) < len(combined)
+
+    wav = pcm16_to_wav_bytes(combined, sample_rate=16000)
+    payload, mime = encode_audio_for_upload(wav)
+    assert mime in ("audio/flac", "audio/wav")
+    assert 0 < len(payload) < len(wav)

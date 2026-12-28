@@ -36,6 +36,11 @@ class _StatusWorker(QThread):
         self._jarvis = jarvis
 
     def run(self) -> None:
+        # Warm up STT client in background alongside hardware scan
+        try:
+            self._jarvis.stt_provider.warmup()
+        except Exception:  # noqa: BLE001
+            pass
         report = self._jarvis.inspect_environment()
         gpu_line = f"GPU: {report.gpu.name} ({report.gpu.vram_total_mb} MB)" if report.gpu.available else "GPU: N/A"
         ollama_line = f"Ollama Models: {', '.join(report.ollama.models) or 'None'}"

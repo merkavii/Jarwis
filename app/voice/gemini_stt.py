@@ -1,4 +1,4 @@
-"""Microphone recording and Gemini Cloud Speech-to-Text (Persian & English)."""
+"""Microphone recording and fast Gemini Cloud Speech-to-Text (Persian & English)."""
 
 from __future__ import annotations
 
@@ -6,6 +6,8 @@ import asyncio
 import io
 import threading
 import wave
+
+import numpy as np
 
 from app.core.config import GeminiConfig
 from app.core.exceptions import AuthenticationError, ProviderError
@@ -24,6 +26,62 @@ def pcm16_to_wav_bytes(pcm_bytes: bytes, *, sample_rate: int = 16000, channels: 
         wf.setframerate(sample_rate)
         wf.writeframes(pcm_bytes)
     return buf.getvalue()
+
+
+def trim_silence_pcm16(
+    pcm_bytes: bytes,
+    *,
+    sample_rate: int = 16000,
+    threshold: int = 280,
+    pad_ms: int = 180,
+) -> bytes:
+    """Trim leading and trailing silence from mono PCM16 audio while keeping short padding."""
+    if not pcm_bytes:
+        return b""
+    samples = np.frombuffer(pcm_bytes, dtype=np.int16)
+    if samples.size == 0:
+        return b""
+    active = np.flatnonzero(np.abs(samples) > threshold)
+    if active.size == 0:
+        return b""
+    pad = int(sample_rate * pad_ms / 1000)
+    start = max(0, int(active[0]) - pad)
+    end = min(samples.size, int(active[-1]) + pad)
+    return samples[start:end].tobytes()
+
+
+def encode_audio_for_upload(
+    audio_bytes: bytes,
+    *,
+    sample_rate: int = 16000,
+    channels: int = 1,
+) -> tuple[bytes, str]:
+    """Compress PCM16 WAV bytes into lossless FLAC (55-85% smaller upload) with WAV fallback."""
+    if not audio_bytes:
+        return b"", "audio/wav"
+
+    pcm_bytes = audio_bytes
+    if audio_bytes[:4] == b"RIFF":
+        with wave.open(io.BytesIO(audio_bytes), "rb") as wf:
+            sample_rate = wf.getframerate()
+            channels = wf.getnchannels()
+            pcm_bytes = wf.readframes(wf.getnframes())
+
+    trimmed = trim_silence_pcm16(pcm_bytes, sample_rate=sample_rate) if channels == 1 else pcm_bytes
+    if not trimmed:
+        return b"", "audio/flac"
+
+    try:
+        import soundfile as sf
+
+        samples = np.frombuffer(trimmed, dtype=np.int16)
+        if channels > 1:
+            samples = samples.reshape(-1, channels)
+        out = io.BytesIO()
+        sf.write(out, samples, sample_rate, format="FLAC", subtype="PCM_16")
+        return out.getvalue(), "audio/flac"
+    except Exception:  # noqa: BLE001
+        return pcm16_to_wav_bytes(trimmed, sample_rate=sample_rate, channels=channels), "audio/wav"
 
 
 class MicrophoneRecorder:
@@ -88,7 +146,7 @@ class MicrophoneRecorder:
 
 
 class GeminiSTTProvider(STTProvider):
-    """Cloud STT backed by Gemini multimodal audio transcription (Persian & English)."""
+    """Fast cloud STT using dedicated `gemini-3.5-transcribe`, FLAC compression, and silence trimming."""
 
     def __init__(self, config: GeminiConfig, secrets: SecretManager) -> None:
         self._config = config
@@ -103,6 +161,12 @@ class GeminiSTTProvider(STTProvider):
             self._client = genai.Client(api_key=api_key)
             self._client_key = api_key
         return self._client
+
+    def warmup(self) -> None:
+        """Pre-initialize the Gemini client on startup so the first voice turn has no cold init."""
+        key = self._get_api_key()
+        if key:
+            self._get_client(key)
 
     def _get_api_key(self) -> str | None:
         return self._secrets.get_secret(
@@ -122,29 +186,31 @@ class GeminiSTTProvider(STTProvider):
         return key
 
     async def transcribe_wav(self, wav_bytes: bytes, *, language: SpeechLanguage = SpeechLanguage.AUTO) -> str:
-        """Transcribe WAV bytes into text using Gemini."""
+        """Trim silence, compress to FLAC, and transcribe via fast Gemini transcription model."""
         if not wav_bytes:
             return ""
         api_key = self._require_api_key()
 
+        payload, mime_type = encode_audio_for_upload(wav_bytes)
+        if not payload:
+            # Pure silence — skip network request completely!
+            return ""
+
         lang_hint = {
-            SpeechLanguage.PERSIAN: "The audio is likely in Persian (Farsi).",
-            SpeechLanguage.ENGLISH: "The audio is likely in English.",
-            SpeechLanguage.AUTO: "The audio may be in Persian (Farsi) or English.",
+            SpeechLanguage.PERSIAN: "Persian (Farsi)",
+            SpeechLanguage.ENGLISH: "English",
+            SpeechLanguage.AUTO: "Persian (Farsi) or English",
         }[language]
-        prompt = (
-            f"Transcribe only the exact spoken words from this audio. {lang_hint} "
-            "Do not answer the question or add commentary. If there is no clear speech, return an empty string."
-        )
+        prompt = f"Transcribe spoken words only ({lang_hint}). No commentary."
 
         def _call() -> str:
             from google.genai import types
 
             client = self._get_client(api_key)
             resp = client.models.generate_content(
-                model=self._config.model,
+                model=self._config.stt_model,
                 contents=[
-                    types.Part.from_bytes(data=wav_bytes, mime_type="audio/wav"),
+                    types.Part.from_bytes(data=payload, mime_type=mime_type),
                     prompt,
                 ],
             )

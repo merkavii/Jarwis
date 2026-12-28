@@ -46,6 +46,7 @@ class StorageConfig(BaseModel):
 class GeminiConfig(BaseModel):
     model: str = "gemini-3.5-flash-lite"
     live_model: str = "gemini-3.8-live"
+    stt_model: str = "gemini-3.5-transcribe"
     tts_model: str = "gemini-3.8-flash-lite-tts"
     tts_voice: str = "Charon"
     temperature: float = Field(default=0.7, ge=0.0, le=2.0)

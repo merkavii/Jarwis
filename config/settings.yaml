@@ -26,6 +26,7 @@ ai:
   gemini:
     model: gemini-3.5-flash-lite
     live_model: gemini-3.8-live
+    stt_model: gemini-3.5-transcribe
     tts_model: gemini-3.8-flash-lite-tts
     tts_voice: Charon
     temperature: 0.7
