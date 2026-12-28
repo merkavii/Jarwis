@@ -214,6 +214,23 @@ class GeminiSTTProvider(STTProvider):
                     prompt,
                 ],
             )
+            extracted: list[str] = []
+            cands = getattr(resp, "candidates", None) or []
+            for cand in cands:
+                content = getattr(cand, "content", None)
+                parts = getattr(content, "parts", None) or []
+                for part in parts:
+                    tr = getattr(part, "audio_transcription", None)
+                    if tr is not None:
+                        tr_text = getattr(tr, "text", None) or (tr if isinstance(tr, str) else "")
+                        if tr_text:
+                            extracted.append(str(tr_text).strip())
+                            continue
+                    txt = getattr(part, "text", None)
+                    if txt:
+                        extracted.append(str(txt).strip())
+            if extracted:
+                return " ".join(extracted).strip()
             return (getattr(resp, "text", "") or "").strip()
 
         try:

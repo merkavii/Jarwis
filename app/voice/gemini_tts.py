@@ -197,43 +197,62 @@ class GeminiTTSProvider(TTSProvider):
                         )
                     ),
                 )
-                response_stream = client.models.generate_content_stream(
-                    model=self._config.tts_model,
-                    contents=cleaned,
-                    config=cfg,
-                )
-                for chunk in response_stream:
-                    if cancel_event is not None and cancel_event.is_set():
+                models_to_try = [self._config.tts_model]
+                for alt in ("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"):
+                    if alt not in models_to_try:
+                        models_to_try.append(alt)
+
+                response_stream = None
+                last_stream_err: BaseException | None = None
+                for candidate_model in models_to_try:
+                    try:
+                        response_stream = client.models.generate_content_stream(
+                            model=candidate_model,
+                            contents=cleaned,
+                            config=cfg,
+                        )
+                        for chunk in response_stream:
+                            if cancel_event is not None and cancel_event.is_set():
+                                break
+                            cands = getattr(chunk, "candidates", None) or []
+                            if not cands or not cands[0].content or not cands[0].content.parts:
+                                continue
+                            for part in cands[0].content.parts:
+                                if cancel_event is not None and cancel_event.is_set():
+                                    break
+                                inline = getattr(part, "inline_data", None)
+                                if not inline or not getattr(inline, "data", None):
+                                    continue
+                                raw = bytes(inline.data)
+                                mime = str(inline.mime_type or "audio/l16;rate=24000;channels=1")
+                                if not got_header_check:
+                                    got_header_check = True
+                                    pcm, wav_rate, wav_ch = strip_wav_header_if_present(raw)
+                                    sample_rate_holder[0] = wav_rate or _extract_sample_rate(mime, default=24000)
+                                    channels_holder[0] = wav_ch or 1
+                                    raw = pcm
+                                    format_ready.set()
+                                if leftover:
+                                    raw = leftover + raw
+                                    leftover = b""
+                                frame_bytes = 2 * channels_holder[0]
+                                rem = len(raw) % frame_bytes
+                                if rem:
+                                    leftover = raw[-rem:]
+                                    raw = raw[:-rem]
+                                if raw:
+                                    audio_queue.put(raw)
+                        last_stream_err = None
                         break
-                    cands = getattr(chunk, "candidates", None) or []
-                    if not cands or not cands[0].content or not cands[0].content.parts:
-                        continue
-                    for part in cands[0].content.parts:
-                        if cancel_event is not None and cancel_event.is_set():
-                            break
-                        inline = getattr(part, "inline_data", None)
-                        if not inline or not getattr(inline, "data", None):
+                    except Exception as exc:  # noqa: BLE001
+                        last_stream_err = exc
+                        err_text = str(exc)
+                        is_rate_limit = "429" in err_text or "RESOURCE_EXHAUSTED" in err_text
+                        if not got_header_check and is_rate_limit:
                             continue
-                        raw = bytes(inline.data)
-                        mime = str(inline.mime_type or "audio/l16;rate=24000;channels=1")
-                        if not got_header_check:
-                            got_header_check = True
-                            pcm, wav_rate, wav_ch = strip_wav_header_if_present(raw)
-                            sample_rate_holder[0] = wav_rate or _extract_sample_rate(mime, default=24000)
-                            channels_holder[0] = wav_ch or 1
-                            raw = pcm
-                            format_ready.set()
-                        if leftover:
-                            raw = leftover + raw
-                            leftover = b""
-                        # Keep 2-byte PCM16 sample alignment intact
-                        frame_bytes = 2 * channels_holder[0]
-                        rem = len(raw) % frame_bytes
-                        if rem:
-                            leftover = raw[-rem:]
-                            raw = raw[:-rem]
-                        if raw:
-                            audio_queue.put(raw)
+                        raise
+                if last_stream_err is not None:
+                    raise last_stream_err
             except Exception as exc:  # noqa: BLE001
                 producer_error.append(exc)
             finally:
