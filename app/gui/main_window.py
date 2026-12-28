@@ -324,11 +324,15 @@ class JarvisMainWindow(QMainWindow):
         self.mic_button = QPushButton()
         self.mic_button.setCheckable(True)
         self.mic_button.clicked.connect(self._on_mic_clicked)
+        self.screen_button = QPushButton("📸")
+        self.screen_button.setToolTip("Inspect Screen / تحلیل صفحه نمایش")
+        self.screen_button.clicked.connect(self._on_inspect_screen_clicked)
         self.prompt_input = QLineEdit()
         self.prompt_input.returnPressed.connect(self._on_send_clicked)
         self.send_button = QPushButton("Send")
         self.send_button.clicked.connect(self._on_send_clicked)
         input_row.addWidget(self.mic_button)
+        input_row.addWidget(self.screen_button)
         input_row.addWidget(self.prompt_input)
         input_row.addWidget(self.send_button)
         chat_layout.addLayout(input_row)
@@ -438,6 +442,15 @@ class JarvisMainWindow(QMainWindow):
         self._worker.finished_reply.connect(self._on_reply_ok)
         self._worker.failed_reply.connect(self._on_reply_err)
         self._worker.start()
+
+    def _on_inspect_screen_clicked(self) -> None:
+        prompt = self.prompt_input.text().strip() or (
+            "الان روی صفحه نمایش من چه چیزی هست و اگر اروری می‌بینی کوتاه بگو."
+            if self._current_language == "fa"
+            else "What is on my screen right now? Summarize briefly and note any errors."
+        )
+        self.prompt_input.clear()
+        self._submit_prompt(prompt)
 
     def _on_send_clicked(self) -> None:
         text = self.prompt_input.text().strip()

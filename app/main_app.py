@@ -10,6 +10,7 @@ from app.ai.orchestration.router import AIRouter
 from app.ai.providers.gemini import GeminiLiveProvider, GeminiTextProvider
 from app.ai.providers.ollama_provider import OllamaProvider
 from app.automation.browser.interfaces import BrowserUseAdapter
+from app.automation.browser.local_browser import LocalWebTools
 from app.automation.windows.interfaces import WindowsMCPClient
 from app.automation.windows.local_executor import LocalWindowsExecutor
 from app.core.config import JarvisSettings, load_settings
@@ -18,8 +19,10 @@ from app.core.environment import EnvironmentDetector, EnvironmentReport
 from app.core.events import EventBus
 from app.core.logging import configure_logging, get_logger
 from app.memory.interfaces import Mem0MemoryAdapter
+from app.memory.sqlite_store import SQLiteMemoryStore
 from app.security.permissions import PermissionGuard, RiskLevel
 from app.security.secrets import SecretManager
+from app.vision.local_vision import GeminiVisionProvider, LocalScreenObserver, LocalWebcamSource
 from app.voice.gemini_stt import GeminiSTTProvider
 from app.voice.gemini_tts import GeminiTTSProvider
 from app.voice.pipecat_adapter import PipecatVoicePipeline
@@ -74,8 +77,17 @@ class JarvisApplication:
         self.voice_pipeline = PipecatVoicePipeline(self.settings.voice, self.events)
         self.windows_executor = LocalWindowsExecutor(self.permissions)
         self.windows_automation = WindowsMCPClient(self.permissions)
+        self.web_tools = LocalWebTools(self.permissions)
         self.browser_automation = BrowserUseAdapter(self.permissions)
+        self.screen_observer = LocalScreenObserver()
+        self.webcam_source = LocalWebcamSource(camera_index=self.settings.vision.camera_index)
+        self.vision_provider = GeminiVisionProvider(self.settings.ai.gemini, self.secrets)
+        self.memory_store = SQLiteMemoryStore(
+            self.settings.resolve_path("data/memory/jarvis_memory.db"),
+            redact_sensitive=self.settings.memory.redact_sensitive_data,
+        )
         self.memory = Mem0MemoryAdapter(redact_sensitive=self.settings.memory.redact_sensitive_data)
+        self.context.set_memory_provider(self.memory_store)
 
         self.gemini_provider.set_tools(self._build_desktop_tools())
         self._register_services()
@@ -170,6 +182,97 @@ class JarvisApplication:
             except Exception as exc:  # noqa: BLE001
                 return f"error: {exc}"
 
+        def write_clipboard(text: str) -> dict:
+            """Copy text to the Windows clipboard."""
+            try:
+                return executor.write_clipboard_sync(text)
+            except Exception as exc:  # noqa: BLE001
+                return {"copied": False, "message": str(exc)}
+
+        def media_control(action: str, steps: int = 3) -> dict:
+            """Control media playback or system volume: play_pause, next_track, prev_track, stop_media, volume_up, volume_down, mute_toggle."""
+            try:
+                return executor.media_control_sync(action, steps=steps)
+            except Exception as exc:  # noqa: BLE001
+                return {"ok": False, "message": str(exc)}
+
+        def save_note(filename: str, content: str) -> dict:
+            """Save a text/markdown note file inside data/notes."""
+            try:
+                return executor.save_note_sync(filename, content)
+            except Exception as exc:  # noqa: BLE001
+                return {"saved": False, "message": str(exc)}
+
+        def lock_workstation() -> dict:
+            """Lock the Windows PC immediately (requires explicit user confirmation)."""
+            try:
+                return executor.lock_workstation_sync()
+            except Exception as exc:  # noqa: BLE001
+                return {"locked": False, "message": str(exc)}
+
+        def inspect_screen(question: str = "Describe what is on the screen and any errors.") -> str:
+            """Capture the user's current Windows desktop screen and analyze it visually."""
+            try:
+                img = self.screen_observer.capture_screen()
+                return self.vision_provider.analyze_image_sync(img, question).summary
+            except Exception as exc:  # noqa: BLE001
+                return f"error: {exc}"
+
+        def save_screenshot(filename: str = "") -> dict:
+            """Capture and save a screenshot PNG into data/screenshots."""
+            try:
+                target = self.screen_observer.save_screenshot(
+                    self.settings.resolve_path("data/screenshots"),
+                    filename or None,
+                )
+                return {"saved": True, "path": str(target)}
+            except Exception as exc:  # noqa: BLE001
+                return {"saved": False, "message": str(exc)}
+
+        def inspect_webcam(question: str = "Describe what you see from the webcam.") -> str:
+            """Capture a single frame from the user's webcam and analyze it visually."""
+            try:
+                img = self.webcam_source.capture_frame()
+                return self.vision_provider.analyze_image_sync(img, question).summary
+            except Exception as exc:  # noqa: BLE001
+                return f"error: {exc}"
+
+        def fetch_webpage(url: str) -> dict:
+            """Fast read-only fetch of text content from an http/https webpage."""
+            try:
+                return self.web_tools.fetch_webpage_sync(url)
+            except Exception as exc:  # noqa: BLE001
+                return {"ok": False, "message": str(exc)}
+
+        def browse_and_read(url: str) -> dict:
+            """Render a dynamic JS webpage using headless Playwright Chromium on G: and extract text."""
+            try:
+                return self.web_tools.browse_and_read_sync(url)
+            except Exception as exc:  # noqa: BLE001
+                return {"ok": False, "message": str(exc)}
+
+        def remember_fact(text: str, category: str = "general") -> dict:
+            """Save a persistent fact, preference, or note to JARVIS long-term memory (secrets auto-redacted)."""
+            try:
+                mem_id = self.memory_store.add_sync(text, category=category)
+                return {"saved": True, "id": mem_id}
+            except Exception as exc:  # noqa: BLE001
+                return {"saved": False, "message": str(exc)}
+
+        def recall_memories(query: str) -> list[dict]:
+            """Search persistent long-term memories matching query."""
+            records = self.memory_store.search_sync(query)
+            return [{"id": r.id, "category": r.metadata.get("category"), "content": r.content} for r in records]
+
+        def list_memories() -> list[dict]:
+            """List all saved long-term memories (up to 25)."""
+            records = self.memory_store.list_all_sync()
+            return [{"id": r.id, "category": r.metadata.get("category"), "content": r.content} for r in records]
+
+        def forget_memory(memory_id: str) -> dict:
+            """Delete a saved memory by its ID."""
+            return {"deleted": self.memory_store.delete_sync(memory_id)}
+
         def run_powershell_command(command: str) -> dict:
             """Run a PowerShell command ONLY after explicit user confirmation via GUI Yes/No popup."""
             try:
@@ -190,6 +293,19 @@ class JarvisApplication:
             list_installed_apps,
             find_files,
             read_clipboard,
+            write_clipboard,
+            media_control,
+            save_note,
+            lock_workstation,
+            inspect_screen,
+            save_screenshot,
+            inspect_webcam,
+            fetch_webpage,
+            browse_and_read,
+            remember_fact,
+            recall_memories,
+            list_memories,
+            forget_memory,
             run_powershell_command,
         ]
 
@@ -218,6 +334,9 @@ class JarvisApplication:
         self.container.register("windows_executor", self.windows_executor)
         self.container.register("windows_automation", self.windows_automation)
         self.container.register("browser_automation", self.browser_automation)
+        self.container.register("web_tools", self.web_tools)
+        self.container.register("vision", self.vision_provider)
+        self.container.register("memory_store", self.memory_store)
         self.container.register("memory", self.memory)
 
     @property

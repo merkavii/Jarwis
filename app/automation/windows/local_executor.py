@@ -527,6 +527,99 @@ class LocalWindowsExecutor(WindowsAutomationAdapter):
         )
         return proc.stdout if proc.returncode == 0 else ""
 
+    def write_clipboard_sync(self, text: str) -> dict[str, Any]:
+        """Write text safely to the Windows clipboard."""
+        self._guard.authorize_or_raise(
+            ActionRequest(
+                domain="windows",
+                action="write_clipboard",
+                description="Copy text to Windows clipboard",
+                risk=RiskLevel.LOW,
+            )
+        )
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value ([Console]::In.ReadToEnd())"],
+            input=text,
+            capture_output=True,
+            text=True,
+            timeout=4,
+            check=False,
+        )
+        return {"copied": proc.returncode == 0, "chars": len(text)}
+
+    def media_control_sync(self, action: str, *, steps: int = 3) -> dict[str, Any]:
+        """Control system volume and media playback using Windows virtual media keys."""
+        key_map = {
+            "play_pause": 0xB3,  # VK_MEDIA_PLAY_PAUSE
+            "next_track": 0xB0,  # VK_MEDIA_NEXT_TRACK
+            "prev_track": 0xB1,  # VK_MEDIA_PREV_TRACK
+            "stop_media": 0xB2,  # VK_MEDIA_STOP
+            "volume_up": 0xAF,   # VK_VOLUME_UP
+            "volume_down": 0xAE, # VK_VOLUME_DOWN
+            "mute_toggle": 0xAD, # VK_VOLUME_MUTE
+        }
+        normalized = action.strip().lower()
+        if normalized not in key_map:
+            return {"ok": False, "message": f"Unsupported action '{action}'. Use one of: {', '.join(key_map)}"}
+
+        self._guard.authorize_or_raise(
+            ActionRequest(
+                domain="windows",
+                action="media_control",
+                description=f"Media/volume action: {normalized}",
+                risk=RiskLevel.LOW,
+            )
+        )
+        import win32api
+        import win32con
+
+        vk = key_map[normalized]
+        repeat = max(1, min(int(steps), 15)) if normalized in ("volume_up", "volume_down") else 1
+        for _ in range(repeat):
+            win32api.keybd_event(vk, 0, 0, 0)
+            win32api.keybd_event(vk, 0, win32con.KEYEVENTF_KEYUP, 0)
+        return {"ok": True, "action": normalized, "steps": repeat}
+
+    def save_note_sync(self, filename: str, content: str, *, notes_dir: str = "data/notes") -> dict[str, Any]:
+        """Save a plain-text/markdown note file safely inside data/notes (or approved path)."""
+        from pathlib import Path
+
+        safe_name = Path(filename.strip()).name or "note.txt"
+        if not safe_name.lower().endswith((".txt", ".md")):
+            safe_name = f"{safe_name}.md"
+        base = Path(notes_dir)
+        if not base.is_absolute():
+            base = Path("D:\\jarvis") / base
+        base.mkdir(parents=True, exist_ok=True)
+        target = base / safe_name
+
+        self._guard.authorize_or_raise(
+            ActionRequest(
+                domain="filesystem",
+                action="save_note",
+                description=f"Save note to: {target}",
+                risk=RiskLevel.MEDIUM,
+                metadata={"path": str(target)},
+            )
+        )
+        target.write_text(content, encoding="utf-8")
+        return {"saved": True, "path": str(target), "chars": len(content)}
+
+    def lock_workstation_sync(self) -> dict[str, Any]:
+        """Lock the Windows workstation (requires explicit HIGH-risk user confirmation)."""
+        import ctypes
+
+        self._guard.authorize_or_raise(
+            ActionRequest(
+                domain="windows",
+                action="lock_workstation",
+                description="Lock the Windows 11 workstation immediately",
+                risk=RiskLevel.HIGH,
+            )
+        )
+        ok = bool(ctypes.windll.user32.LockWorkStation())
+        return {"locked": ok}
+
     def run_powershell_command_sync(self, command: str) -> dict[str, Any]:
         """Execute a PowerShell command ONLY after explicit user HIGH-risk confirmation."""
         cleaned = command.strip()
