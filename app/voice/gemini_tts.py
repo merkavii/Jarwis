@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import queue
 import re
 import threading
 import wave
@@ -164,8 +165,9 @@ class GeminiTTSProvider(TTSProvider):
         voice_name: str | None = None,
         cancel_event: threading.Event | None = None,
         on_first_chunk: Callable[[], None] | None = None,
+        prebuffer_ms: int = 350,
     ) -> None:
-        """Stream PCM audio chunks from Gemini TTS directly to sounddevice (~0.6-0.8s TTFB)."""
+        """Stream PCM audio chunks using a jitter pre-buffer and dedicated playback thread (zero stutter)."""
         cleaned = text.strip()
         if not cleaned:
             raise ProviderError("Cannot synthesize empty text.", provider="gemini-tts")
@@ -176,57 +178,137 @@ class GeminiTTSProvider(TTSProvider):
         import sounddevice as sd
         from google.genai import types
 
-        client = self._get_client(api_key)
-        cfg = types.GenerateContentConfig(
-            response_modalities=["AUDIO"],
-            speech_config=types.SpeechConfig(
-                voice_config=types.VoiceConfig(
-                    prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice)
+        audio_queue: queue.Queue[bytes | None] = queue.Queue()
+        sample_rate_holder: list[int] = [24000]
+        channels_holder: list[int] = [1]
+        producer_error: list[BaseException] = []
+        format_ready = threading.Event()
+
+        def _producer() -> None:
+            got_header_check = False
+            leftover = b""
+            try:
+                client = self._get_client(api_key)
+                cfg = types.GenerateContentConfig(
+                    response_modalities=["AUDIO"],
+                    speech_config=types.SpeechConfig(
+                        voice_config=types.VoiceConfig(
+                            prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice)
+                        )
+                    ),
                 )
-            ),
-        )
+                response_stream = client.models.generate_content_stream(
+                    model=self._config.tts_model,
+                    contents=cleaned,
+                    config=cfg,
+                )
+                for chunk in response_stream:
+                    if cancel_event is not None and cancel_event.is_set():
+                        break
+                    cands = getattr(chunk, "candidates", None) or []
+                    if not cands or not cands[0].content or not cands[0].content.parts:
+                        continue
+                    for part in cands[0].content.parts:
+                        if cancel_event is not None and cancel_event.is_set():
+                            break
+                        inline = getattr(part, "inline_data", None)
+                        if not inline or not getattr(inline, "data", None):
+                            continue
+                        raw = bytes(inline.data)
+                        mime = str(inline.mime_type or "audio/l16;rate=24000;channels=1")
+                        if not got_header_check:
+                            got_header_check = True
+                            pcm, wav_rate, wav_ch = strip_wav_header_if_present(raw)
+                            sample_rate_holder[0] = wav_rate or _extract_sample_rate(mime, default=24000)
+                            channels_holder[0] = wav_ch or 1
+                            raw = pcm
+                            format_ready.set()
+                        if leftover:
+                            raw = leftover + raw
+                            leftover = b""
+                        # Keep 2-byte PCM16 sample alignment intact
+                        frame_bytes = 2 * channels_holder[0]
+                        rem = len(raw) % frame_bytes
+                        if rem:
+                            leftover = raw[-rem:]
+                            raw = raw[:-rem]
+                        if raw:
+                            audio_queue.put(raw)
+            except Exception as exc:  # noqa: BLE001
+                producer_error.append(exc)
+            finally:
+                format_ready.set()
+                audio_queue.put(None)
+
+        producer_thread = threading.Thread(target=_producer, daemon=True)
+        producer_thread.start()
+
+        format_ready.wait(timeout=15.0)
+        if producer_error and audio_queue.empty():
+            raise ProviderError(f"Gemini streaming TTS failed: {producer_error[0]}", provider="gemini-tts") from producer_error[0]
+
+        sample_rate = sample_rate_holder[0]
+        channels = channels_holder[0]
+        prebuffer_bytes = int(sample_rate * 2 * channels * max(0, prebuffer_ms) / 1000)
+
+        buffered = bytearray()
+        stream_finished = False
+        while not stream_finished and len(buffered) < prebuffer_bytes:
+            if cancel_event is not None and cancel_event.is_set():
+                return
+            try:
+                item = audio_queue.get(timeout=0.05)
+            except queue.Empty:
+                continue
+            if item is None:
+                stream_finished = True
+                break
+            buffered.extend(item)
+
+        if not buffered and stream_finished:
+            if producer_error:
+                raise ProviderError(
+                    f"Gemini streaming TTS failed: {producer_error[0]}",
+                    provider="gemini-tts",
+                ) from producer_error[0]
+            return
 
         stream_out = None
         first_emitted = False
         try:
-            response_stream = client.models.generate_content_stream(
-                model=self._config.tts_model,
-                contents=cleaned,
-                config=cfg,
+            stream_out = sd.RawOutputStream(
+                samplerate=sample_rate,
+                channels=channels,
+                dtype="int16",
+                latency="high",
             )
-            for chunk in response_stream:
+            stream_out.start()
+
+            if buffered:
+                if not first_emitted:
+                    first_emitted = True
+                    if on_first_chunk is not None:
+                        on_first_chunk()
+                stream_out.write(bytes(buffered))
+                buffered.clear()
+
+            while not stream_finished:
                 if cancel_event is not None and cancel_event.is_set():
                     break
-                cands = getattr(chunk, "candidates", None) or []
-                if not cands or not cands[0].content or not cands[0].content.parts:
+                try:
+                    item = audio_queue.get(timeout=0.05)
+                except queue.Empty:
                     continue
-                for part in cands[0].content.parts:
-                    if cancel_event is not None and cancel_event.is_set():
-                        break
-                    inline = getattr(part, "inline_data", None)
-                    if not inline or not getattr(inline, "data", None):
-                        continue
-                    raw = bytes(inline.data)
-                    mime = str(inline.mime_type or "audio/l16;rate=24000;channels=1")
-                    if stream_out is None:
-                        pcm, wav_rate, wav_ch = strip_wav_header_if_present(raw)
-                        sample_rate = wav_rate or _extract_sample_rate(mime, default=24000)
-                        channels = wav_ch or 1
-                        stream_out = sd.RawOutputStream(
-                            samplerate=sample_rate,
-                            channels=channels,
-                            dtype="int16",
-                        )
-                        stream_out.start()
-                        raw = pcm
-                    if raw:
-                        if not first_emitted:
-                            first_emitted = True
-                            if on_first_chunk is not None:
-                                on_first_chunk()
-                        stream_out.write(raw)
+                if item is None:
+                    stream_finished = True
+                    break
+                if not first_emitted:
+                    first_emitted = True
+                    if on_first_chunk is not None:
+                        on_first_chunk()
+                stream_out.write(item)
         except Exception as exc:  # noqa: BLE001
-            raise ProviderError(f"Gemini streaming TTS failed: {exc}", provider="gemini-tts") from exc
+            raise ProviderError(f"Gemini streaming TTS playback failed: {exc}", provider="gemini-tts") from exc
         finally:
             if stream_out is not None:
                 try:
@@ -237,6 +319,13 @@ class GeminiTTSProvider(TTSProvider):
                     stream_out.close()
                 except Exception:  # noqa: BLE001
                     pass
+            producer_thread.join(timeout=1.0)
+
+        if producer_error and not (cancel_event is not None and cancel_event.is_set()):
+            raise ProviderError(
+                f"Gemini streaming TTS failed: {producer_error[0]}",
+                provider="gemini-tts",
+            ) from producer_error[0]
 
     async def synthesize(
         self,
